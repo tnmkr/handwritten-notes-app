@@ -1,0 +1,10 @@
+<rml>
+<head>
+  <title>Chip</title>
+  <link type="text/rcss" href="chrome.rcss"/>
+</head>
+<body class="chrome-chip">
+  <div class="chip-dot"></div>
+  <span class="chip-title" id="title">Panel</span>
+</body>
+</rml>

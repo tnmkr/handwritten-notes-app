@@ -1,0 +1,109 @@
+/* Panel-specific skin and content layout only.
+   No screen queries, no positioning, no knowledge of which container it is in:
+   the workbench owns the container box, the kit owns resets, slider skin and
+   .kit-flow wrapping, tokens own colors/radii/typography. */
+body.pen-panel {
+  box-sizing: border-box;
+  padding: 10dp 14dp;
+  background-color: var(--surface);
+  color: var(--on-surface);
+  border: 1dp var(--border-subtle);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-panel);
+}
+
+/* Groups wrap onto new rows when the container is narrow (.kit-flow parent). */
+.pen-group {
+  display: flex;
+  align-items: center;
+  flex-grow: 1;
+  flex-shrink: 1;
+  padding: 4dp 4dp;
+}
+
+.pen-group.tips {
+  flex-wrap: wrap;
+  flex-basis: 190dp;
+}
+
+.pen-group.size {
+  flex-basis: 170dp;
+}
+
+.pen-group.swatches {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  flex-basis: 250dp;
+}
+
+/* ---- tips ---- */
+.tip {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 60dp;
+  height: 40dp;
+  margin: 2dp;
+  border-radius: var(--radius-m);
+  background-color: var(--surface-variant);
+  color: var(--on-surface-muted);
+  font-size: var(--font-s);
+  font-weight: bold;
+  transition: background-color 0.12s ease-out, color 0.12s ease-out;
+}
+
+.tip:hover {
+  background-color: var(--surface-variant-hover);
+}
+
+.tip.selected {
+  background-color: var(--accent);
+  color: var(--accent-on);
+}
+
+/* ---- size ---- */
+.size-label {
+  margin-right: 6dp;
+  font-size: var(--font-s);
+  color: var(--on-surface-muted);
+}
+
+.size-slider {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 80dp;
+  height: 32dp;
+  margin-right: 8dp;
+}
+
+.size-value {
+  width: 26dp;
+  text-align: right;
+  font-weight: bold;
+}
+
+/* ---- colors ---- */
+.swatch {
+  width: 28dp;
+  height: 28dp;
+  margin: 2dp;
+  border-radius: 15dp;
+  border: 2dp var(--surface);
+}
+
+.swatch:hover {
+  border-color: var(--border-strong);
+}
+
+.swatch.selected {
+  border-color: var(--on-surface);
+}
+
+/* Mirror kPalette in src/app/pen_service.h (Lean would generate both in M2) */
+.swatch-0 { background-color: #1e1e1e; }
+.swatch-1 { background-color: #64748b; }
+.swatch-2 { background-color: #d92b2b; }
+.swatch-3 { background-color: #f07c1a; }
+.swatch-4 { background-color: #f2c230; }
+.swatch-5 { background-color: #1f9d55; }
+.swatch-6 { background-color: #2563eb; }
+.swatch-7 { background-color: #7c3aed; }

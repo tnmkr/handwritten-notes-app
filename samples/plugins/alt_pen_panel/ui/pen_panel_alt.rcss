@@ -1,0 +1,95 @@
+/* Alternate provider for pen.panel: genuinely different content structure,
+   same `pen` data model. No screen queries, no positioning. */
+body.alt-pen-panel {
+  padding: 10dp 12dp;
+  background-color: var(--surface);
+  border: 1dp var(--border-strong);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-panel);
+}
+
+.alt-colors {
+  justify-content: flex-start;
+  padding-bottom: 4dp;
+  border-bottom: 1dp var(--border-subtle);
+}
+
+.alt-swatch {
+  width: 30dp;
+  height: 30dp;
+  margin: 3dp;
+  border-radius: 8dp;
+  border: 2dp var(--surface);
+}
+
+.alt-swatch.selected {
+  border-color: var(--accent);
+}
+
+.alt-swatch-0 { background-color: #1e1e1e; }
+.alt-swatch-1 { background-color: #64748b; }
+.alt-swatch-2 { background-color: #d92b2b; }
+.alt-swatch-3 { background-color: #f07c1a; }
+.alt-swatch-4 { background-color: #f2c230; }
+.alt-swatch-5 { background-color: #1f9d55; }
+.alt-swatch-6 { background-color: #2563eb; }
+.alt-swatch-7 { background-color: #7c3aed; }
+
+.alt-row {
+  padding-top: 6dp;
+  align-items: stretch;
+}
+
+.alt-tips {
+  display: flex;
+  flex-grow: 1;
+  flex-basis: 160dp;
+  flex-wrap: wrap;
+}
+
+.alt-tip {
+  flex-grow: 1;
+  flex-basis: 56dp;
+  height: 40dp;
+  margin: 2dp;
+  border: 1dp var(--border-subtle);
+  border-radius: var(--radius-s);
+  background-color: transparent;
+  color: var(--on-surface-muted);
+  font-size: var(--font-s);
+  font-weight: bold;
+}
+
+.alt-tip.selected {
+  background-color: var(--accent);
+  color: var(--accent-on);
+  border-color: var(--accent);
+}
+
+.alt-size {
+  display: flex;
+  align-items: center;
+  flex-grow: 1;
+  flex-basis: 150dp;
+  padding: 2dp 4dp;
+}
+
+.alt-slider {
+  flex-grow: 1;
+  flex-basis: 70dp;
+  height: 32dp;
+}
+
+/* Readout appears only when the workbench gives us a box-m or wider box. */
+.alt-size-readout {
+  display: none;
+  margin-left: 8dp;
+  font-size: var(--font-s);
+  font-weight: bold;
+  color: var(--on-surface-muted);
+}
+
+body.box-m .alt-size-readout,
+body.box-l .alt-size-readout {
+  display: inline;
+}

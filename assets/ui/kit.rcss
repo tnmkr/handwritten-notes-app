@@ -1,0 +1,114 @@
+/* Shared kit: resets, adaptive flow helpers, box-class helpers and the slider
+   skin. Prepended to every document before the document's own stylesheet. */
+
+/* Resets (RmlUi ships no user-agent stylesheet). */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: LatoLatin;
+  font-size: var(--font-m);
+  color: var(--on-surface);
+}
+
+div {
+  display: block;
+}
+
+span {
+  display: inline;
+}
+
+p {
+  display: block;
+  margin: 0;
+}
+
+button,
+input {
+  display: inline-block;
+  box-sizing: border-box;
+  font-family: LatoLatin;
+  font-size: var(--font-m);
+  color: inherit;
+  border-width: 0;
+  background-color: transparent;
+}
+
+button {
+  padding: 0;
+  cursor: pointer;
+  tab-index: auto;
+}
+
+input {
+  margin: 0;
+}
+
+/* Adaptive flow: children wrap onto new rows as the panel box narrows.
+   Plugins put .kit-flow on a wrapper and give children a flex-basis. */
+.kit-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Workbench-applied box classes on the panel document body. */
+body.box-xs .kit-optional {
+  display: none;
+}
+
+/* Range slider skin (RmlUi builds these child elements internally). */
+input[type="range"] slidertrack {
+  height: 4dp;
+  background-color: var(--border-subtle);
+  border-width: 0;
+  border-radius: 4dp;
+}
+
+input[type="range"] sliderprogress {
+  height: 4dp;
+  background-color: var(--accent);
+  border-width: 0;
+  border-radius: 4dp;
+}
+
+input[type="range"] sliderbar {
+  width: 18dp;
+  height: 18dp;
+  margin-top: -7dp;
+  background-color: var(--surface);
+  border: 2dp var(--accent);
+  border-radius: 10dp;
+}
+
+input[type="range"] sliderarrowdec,
+input[type="range"] sliderarrowinc {
+  width: 0;
+  height: 0;
+  margin: 0;
+}
+
+/* Minimal scrollbar skin for sheets and scrollable plugin content. */
+scrollbarvertical {
+  width: 8dp;
+  background-color: transparent;
+}
+
+scrollbarvertical slidertrack {
+  background-color: transparent;
+  border-width: 0;
+}
+
+scrollbarvertical sliderbar {
+  width: 4dp;
+  margin-left: 2dp;
+  background-color: var(--border-strong);
+  border-width: 0;
+  border-radius: 2dp;
+}

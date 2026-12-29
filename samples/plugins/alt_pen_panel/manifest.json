@@ -1,0 +1,9 @@
+{
+  "id": "sample.alt_pen_panel",
+  "name": "Alt Pen Panel (sample)",
+  "version": "0.1.0",
+  "ui_api": 1,
+  "entry": "lua/init.lua",
+  "provides": ["panel:pen.panel"],
+  "permissions": ["ui.register", "commands.register", "pen"]
+}

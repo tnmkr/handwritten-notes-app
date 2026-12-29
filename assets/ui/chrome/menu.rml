@@ -1,0 +1,13 @@
+<rml>
+<head>
+  <title>Menu</title>
+  <link type="text/rcss" href="chrome.rcss"/>
+</head>
+<body class="chrome-menu">
+  <div class="menu-backdrop" id="menu-backdrop"></div>
+  <div class="menu-card" id="menu-card">
+    <div class="menu-title" id="menu-title"></div>
+    <div class="menu-items" id="menu-items"></div>
+  </div>
+</body>
+</rml>

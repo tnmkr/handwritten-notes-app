@@ -1,0 +1,360 @@
+/* Host chrome: workbench-owned container frames.
+   Loaded after the shared kit and before/with tokens. Body boxes are
+   positioned by the workbench in C++ (absolute, pixel coordinates). */
+
+.chrome-btn:hover {
+  background-color: var(--surface-variant-hover);
+  color: var(--on-surface);
+}
+
+.chrome-btn:active {
+  background-color: var(--surface-variant);
+}
+
+/* ---- screen header ------------------------------------------------------- */
+
+body.chrome-header {
+  display: flex;
+  align-items: center;
+  padding: 0 4dp 0 6dp;
+  background-color: var(--surface);
+  border-bottom: 1dp var(--border-subtle);
+  pointer-events: auto;
+}
+
+.header-back {
+  width: 40dp;
+  height: 40dp;
+  font-size: 24dp;
+  color: var(--on-surface-muted);
+}
+
+.header-title {
+  flex-grow: 1;
+  margin-left: 8dp;
+  font-size: var(--font-l);
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.header-app {
+  margin-right: 8dp;
+  font-size: var(--font-s);
+  color: var(--on-surface-muted);
+  white-space: nowrap;
+}
+
+.header-menu {
+  width: 40dp;
+  height: 40dp;
+  font-size: var(--font-l);
+  color: var(--on-surface-muted);
+}
+
+/* ---- dock frame ---------------------------------------------------------- */
+
+body.chrome-dock {
+  pointer-events: none;
+}
+
+.dock-strip {
+  display: flex;
+  align-items: center;
+  height: 28dp;
+  padding: 0 2dp 0 8dp;
+  background-color: var(--surface-variant);
+  border: 1dp var(--border-subtle);
+  border-bottom-width: 0;
+  border-radius: var(--radius-l) var(--radius-l) 0 0;
+  pointer-events: auto;
+}
+
+.dock-grabber,
+.float-grabber {
+  width: 14dp;
+  height: 4dp;
+  margin-right: 8dp;
+  border-radius: 2dp;
+  background-color: var(--border-strong);
+}
+
+.dock-title,
+.float-title {
+  flex-grow: 1;
+  font-size: var(--font-s);
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chrome-dock .chrome-btn {
+  width: 24dp;
+  height: 24dp;
+  border-radius: var(--radius-s);
+  color: var(--on-surface-muted);
+}
+
+.dock-resize-grip {
+  position: absolute;
+  pointer-events: auto;
+  cursor: resize;
+}
+
+.grip-bar {
+  border-radius: 2dp;
+  background-color: var(--border-strong);
+}
+
+body.chrome-dock.dock-bottom .dock-resize-grip {
+  left: 50%;
+  top: 0;
+  width: 48dp;
+  height: 14dp;
+  margin-left: -24dp;
+}
+
+body.chrome-dock.dock-bottom .dock-resize-grip .grip-bar {
+  width: 36dp;
+  height: 4dp;
+  margin: 4dp 6dp 0 6dp;
+}
+
+body.chrome-dock.dock-left .dock-resize-grip,
+body.chrome-dock.dock-right .dock-resize-grip {
+  top: 28dp;
+  width: 14dp;
+  height: 48dp;
+}
+
+body.chrome-dock.dock-left .dock-resize-grip {
+  right: 0;
+}
+
+body.chrome-dock.dock-right .dock-resize-grip {
+  left: 0;
+}
+
+body.chrome-dock.dock-left .dock-resize-grip .grip-bar,
+body.chrome-dock.dock-right .dock-resize-grip .grip-bar {
+  width: 4dp;
+  height: 36dp;
+  margin: 6dp 5dp 0 5dp;
+}
+
+/* ---- float frame --------------------------------------------------------- */
+
+body.chrome-float {
+  pointer-events: none;
+}
+
+.float-header {
+  display: flex;
+  align-items: center;
+  height: 36dp;
+  padding: 0 4dp 0 10dp;
+  background-color: var(--surface-variant);
+  border: 1dp var(--border-subtle);
+  border-bottom-width: 0;
+  border-radius: var(--radius-l) var(--radius-l) 0 0;
+  pointer-events: auto;
+  cursor: move;
+}
+
+.chrome-float .chrome-btn {
+  height: 28dp;
+  margin-left: 4dp;
+  padding: 0 8dp;
+  border-radius: var(--radius-s);
+  font-size: var(--font-s);
+  font-weight: bold;
+  color: var(--on-surface-muted);
+}
+
+.resize-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 28dp;
+  height: 28dp;
+  pointer-events: auto;
+  cursor: resize;
+}
+
+.resize-grip .grip-bar {
+  position: absolute;
+  right: 5dp;
+  bottom: 5dp;
+  width: 12dp;
+  height: 12dp;
+  background-color: transparent;
+  border-right: 2dp var(--border-strong);
+  border-bottom: 2dp var(--border-strong);
+  border-radius: 0 0 3dp 0;
+}
+
+/* ---- chip ---------------------------------------------------------------- */
+
+body.chrome-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--touch-min);
+  padding: 0 14dp;
+  background-color: var(--surface);
+  border: 1dp var(--border-strong);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-panel);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.chip-dot {
+  width: 8dp;
+  height: 8dp;
+  margin-right: 8dp;
+  border-radius: 4dp;
+  background-color: var(--accent);
+}
+
+.chip-title {
+  font-size: var(--font-s);
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- sheet --------------------------------------------------------------- */
+
+body.chrome-sheet {
+  pointer-events: none;
+}
+
+.sheet-scrim {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background-color: var(--scrim);
+  pointer-events: auto;
+}
+
+.sheet-card {
+  position: absolute;
+  background-color: var(--surface);
+  border: 1dp var(--border-subtle);
+  border-bottom-width: 0;
+  border-radius: var(--radius-l) var(--radius-l) 0 0;
+  box-shadow: var(--shadow-panel);
+  pointer-events: auto;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  height: 44dp;
+  padding: 0 6dp 0 12dp;
+  pointer-events: auto;
+}
+
+.sheet-grabber {
+  width: 36dp;
+  height: 4dp;
+  margin-right: 10dp;
+  border-radius: 2dp;
+  background-color: var(--border-strong);
+}
+
+.sheet-title {
+  flex-grow: 1;
+  font-size: var(--font-m);
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chrome-sheet .chrome-btn {
+  height: 32dp;
+  padding: 0 12dp;
+  border-radius: var(--radius-s);
+  font-size: var(--font-s);
+  font-weight: bold;
+  color: var(--on-surface-muted);
+}
+
+/* ---- menu ---------------------------------------------------------------- */
+
+body.chrome-menu {
+  pointer-events: none;
+}
+
+.menu-backdrop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background-color: #00000020;
+  pointer-events: auto;
+}
+
+.menu-card {
+  position: absolute;
+  width: 208dp;
+  padding: 6dp;
+  background-color: var(--surface);
+  border: 1dp var(--border-subtle);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-panel);
+  pointer-events: auto;
+}
+
+.menu-title {
+  padding: 4dp 8dp 6dp 8dp;
+  font-size: var(--font-s);
+  font-weight: bold;
+  color: var(--on-surface-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-items {
+  display: flex;
+  flex-direction: column;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 40dp;
+  padding: 0 10dp;
+  border-radius: var(--radius-s);
+  background-color: transparent;
+  text-align: left;
+  font-size: var(--font-m);
+  color: var(--on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-item:hover {
+  background-color: var(--surface-variant-hover);
+}
+
+.menu-item:active {
+  background-color: var(--surface-variant);
+}
+
+.menu-empty {
+  padding: 8dp 10dp;
+  font-size: var(--font-s);
+  color: var(--on-surface-muted);
+}

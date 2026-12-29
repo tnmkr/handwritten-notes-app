@@ -1,0 +1,12 @@
+<rml>
+<head>
+  <title>Screen header</title>
+  <link type="text/rcss" href="chrome.rcss"/>
+</head>
+<body class="chrome-header">
+  <button class="chrome-btn header-back" id="back-button">‹</button>
+  <span class="header-title" id="title">Notes</span>
+  <span class="header-app kit-optional">Handwritten Notes</span>
+  <button class="chrome-btn header-menu" id="menu-button">⋯</button>
+</body>
+</rml>

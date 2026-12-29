@@ -1,0 +1,16 @@
+<rml>
+<head>
+  <title>Sheet frame</title>
+  <link type="text/rcss" href="chrome.rcss"/>
+</head>
+<body class="chrome-sheet">
+  <div class="sheet-scrim" id="scrim"></div>
+  <div class="sheet-card" id="sheet-card">
+    <div class="sheet-header" id="sheet-header">
+      <div class="sheet-grabber"></div>
+      <span class="sheet-title" id="title">Panel</span>
+      <button class="chrome-btn" id="close-button">Close</button>
+    </div>
+  </div>
+</body>
+</rml>

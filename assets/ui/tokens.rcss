@@ -1,0 +1,45 @@
+/* Theme tokens: the only place raw design values live.
+   Themes override them. Every document gets this sheet prepended by the
+   workbench, so plugin RCSS only ever references tokens and kit classes. */
+body {
+  --background: #f6f1e7;
+  --surface: #fffdf8;
+  --surface-variant: #f3ede2;
+  --surface-variant-hover: #ebe2d3;
+  --on-surface: #3b3329;
+  --on-surface-muted: #6b6156;
+  --border-subtle: #e4dccd;
+  --border-strong: #cfc3ae;
+  --accent: #3b3329;
+  --accent-on: #fffdf8;
+  --danger: #c0392b;
+
+  --radius-s: 6dp;
+  --radius-m: 9dp;
+  --radius-l: 14dp;
+  --radius-pill: 999dp;
+
+  --font-s: 13dp;
+  --font-m: 15dp;
+  --font-l: 18dp;
+  --shadow-panel: 0 4dp 16dp #00000024;
+  --touch-min: 44dp;
+  --scrim: #00000066;
+}
+
+@media (theme: dark) {
+  body {
+    --background: #12110f;
+    --surface: #1d1b18;
+    --surface-variant: #282521;
+    --surface-variant-hover: #322e29;
+    --on-surface: #efe9df;
+    --on-surface-muted: #b3a898;
+    --border-subtle: #35302a;
+    --border-strong: #4a433a;
+    --accent: #efe9df;
+    --accent-on: #1d1b18;
+    --shadow-panel: 0 4dp 16dp #00000059;
+    --scrim: #000000a6;
+  }
+}

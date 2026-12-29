@@ -1,0 +1,10 @@
+{
+  "id": "core.ui",
+  "name": "Core UI",
+  "version": "0.1.0",
+  "ui_api": 1,
+  "bundled": true,
+  "entry": "lua/init.lua",
+  "provides": ["panel:pen.panel", "screen:editor"],
+  "permissions": ["ui.register", "commands.register", "pen"]
+}

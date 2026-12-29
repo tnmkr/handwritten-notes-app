@@ -1,0 +1,17 @@
+<rml>
+<head>
+  <title>Float frame</title>
+  <link type="text/rcss" href="chrome.rcss"/>
+</head>
+<body class="chrome-float">
+  <div class="float-header" id="drag-header">
+    <div class="float-grabber"></div>
+    <span class="float-title" id="title">Panel</span>
+    <button class="chrome-btn" id="dock-button">Dock</button>
+    <button class="chrome-btn" id="menu-button">⋯</button>
+  </div>
+  <div class="resize-grip" id="resize-grip">
+    <div class="grip-bar"></div>
+  </div>
+</body>
+</rml>
