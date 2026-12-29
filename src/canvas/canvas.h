@@ -21,6 +21,7 @@ class Canvas {
   Canvas(SDL_Window* window, ink::rendering::opengl::OpenGlRenderer& renderer);
 
   bool IsDrawing() const { return active_input_ != ActiveInput::kNone; }
+  std::size_t finished_count() const { return finished_strokes_.size(); }
 
   // Stage rect in framebuffer pixels; pointer/canvas coords are relative to it.
   void SetStageRect(const Recti& stage_px) { stage_px_ = stage_px; }

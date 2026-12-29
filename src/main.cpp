@@ -205,7 +205,9 @@ struct FramePerf {
   double update_ms = 0.0;
   double render_ms = 0.0;
   double canvas_ms = 0.0;
+  double composite_ms = 0.0;
   double swap_ms = 0.0;
+  int strokes = 0;
   double poll_ms = 0.0;
   double present_ms = 0.0;  // poll done -> swap returned
   double input_latency_ms = -1.0;  // < 0: no pointer/pen input this frame
@@ -241,6 +243,8 @@ class PerfWindow {
     sum_update_ = max_update_ = 0.0;
     sum_render_ = max_render_ = 0.0;
     sum_canvas_ = max_canvas_ = 0.0;
+    sum_composite_ = max_composite_ = 0.0;
+    strokes_ = 0;
     sum_swap_ = max_swap_ = 0.0;
     sum_poll_ = max_poll_ = 0.0;
     sum_present_ = max_present_ = 0.0;
@@ -265,6 +269,9 @@ class PerfWindow {
     max_render_ = std::max(max_render_, f.render_ms);
     sum_canvas_ += f.canvas_ms;
     max_canvas_ = std::max(max_canvas_, f.canvas_ms);
+    sum_composite_ += f.composite_ms;
+    max_composite_ = std::max(max_composite_, f.composite_ms);
+    strokes_ = f.strokes;
     sum_swap_ += f.swap_ms;
     max_swap_ = std::max(max_swap_, f.swap_ms);
     sum_poll_ += f.poll_ms;
@@ -297,15 +304,17 @@ class PerfWindow {
     SDL_Log(
         "perf: frames=%d span=%.2fs idle_waits=%d pen_events=%d | "
         "update=%.2f/%.2fms render=%.2f/%.2fms canvas=%.2f/%.2fms "
-        "poll=%.2f/%.2fms swap=%.2f/%.2fms | "
+        "composite=%.2f/%.2fms poll=%.2f/%.2fms swap=%.2f/%.2fms | "
         "present=%.2f/%.2fms input_latency=%.2f/%.2fms pen_wait=%.2f/%.2fms "
         "(p50/p95) | "
         "lua_calls=+%llu(total %llu, +%.3fms) presenter_runs=+%llu "
-        "measures=+%llu documents_loaded=+%llu(total %llu) stage=%dx%d",
+        "measures=+%llu documents_loaded=+%llu(total %llu) stage=%dx%d "
+        "strokes=%d",
         frames_, NsToMs(now_ns - start_ns_) / 1000.0, idle_waits_, pen_events_,
         sum_update_ / n, max_update_, sum_render_ / n, max_render_,
-        sum_canvas_ / n, max_canvas_, sum_poll_ / n, max_poll_, sum_swap_ / n,
-        max_swap_, sum_present_ / n, max_present_,
+        sum_canvas_ / n, max_canvas_, sum_composite_ / n, max_composite_,
+        sum_poll_ / n, max_poll_, sum_swap_ / n, max_swap_,
+        sum_present_ / n, max_present_,
         Percentile(input_latency_ms_, 0.50), Percentile(input_latency_ms_, 0.95),
         Percentile(pen_wait_ms_, 0.50), Percentile(pen_wait_ms_, 0.95),
         static_cast<unsigned long long>(lua - last_lua_calls_),
@@ -313,7 +322,7 @@ class PerfWindow {
         static_cast<unsigned long long>(presenter_runs - last_presenter_runs_),
         static_cast<unsigned long long>(measures - last_measures_),
         static_cast<unsigned long long>(docs - last_docs_loaded_),
-        static_cast<unsigned long long>(docs), stage.w, stage.h);
+        static_cast<unsigned long long>(docs), stage.w, stage.h, strokes_);
     Reset(now_ns, plugins, workbench);
   }
 
@@ -325,6 +334,8 @@ class PerfWindow {
   double sum_update_ = 0.0, max_update_ = 0.0;
   double sum_render_ = 0.0, max_render_ = 0.0;
   double sum_canvas_ = 0.0, max_canvas_ = 0.0;
+  double sum_composite_ = 0.0, max_composite_ = 0.0;
+  int strokes_ = 0;
   double sum_swap_ = 0.0, max_swap_ = 0.0;
   double sum_poll_ = 0.0, max_poll_ = 0.0;
   double sum_present_ = 0.0, max_present_ = 0.0;
@@ -744,9 +755,11 @@ int main(int argc, char* argv[]) {
           gl.Viewport(stage.x, height - stage.y - stage.h, stage.w, stage.h);
           draw_ok = canvas.Draw(CanvasToNdc(stage.w, stage.h));
         }
+        const auto t_canvas1 = Clock::now();
+        const auto t_comp0 = Clock::now();
         const bool composited =
             ui_layer_valid && ui.CompositeLayer(0, 0, width, height);
-        const auto t_canvas1 = Clock::now();
+        const auto t_comp1 = Clock::now();
         if (!composited) {
           // No offscreen layer (unsupported/failed): render the UI directly
           // over the freshly drawn canvas, as before.
@@ -770,6 +783,8 @@ int main(int argc, char* argv[]) {
           frame.update_ms = want_update ? ms_since(t_update0, t_update1) : 0.0;
           frame.render_ms = ui_render_ms;
           frame.canvas_ms = ms_since(t_canvas0, t_canvas1);
+          frame.composite_ms = ms_since(t_comp0, t_comp1);
+          frame.strokes = static_cast<int>(canvas.finished_count());
           frame.swap_ms = ms_since(t_swap0, t_swap1);
           frame.poll_ms = NsToMs(poll_done_ns - poll_start_ns);
           frame.present_ms = NsToMs(swap_done_ns - poll_done_ns);
