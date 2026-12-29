@@ -1821,6 +1821,11 @@ struct Workbench::Impl {
       if (geometry_changed_) {
         ui_.Update();
         geometry_changed_ = false;
+      } else {
+        // On-demand rendering may not produce another frame to flush RmlUi
+        // data bindings (e.g. a command changed the pen model while closing a
+        // menu), so always leave the dirty pass with an update.
+        ui_.Update();
       }
     } else if (geometry_changed_) {
       ui_.Update();
@@ -1943,6 +1948,10 @@ void Workbench::Update() { impl_->Update(); }
 void Workbench::Render() { impl_->ui_.Render(); }
 
 void Workbench::MarkDirty() { impl_->MarkDirty(); }
+
+bool Workbench::NeedsUpdate() const {
+  return impl_->dirty_ || impl_->geometry_changed_;
+}
 
 void Workbench::OnViewportChanged() {
   impl_->CloseMenu();

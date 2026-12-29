@@ -81,6 +81,9 @@ class Workbench {
   // Frame entry points.
   void Update();
   void Render();
+  // True when workbench state changed since the last Update() (MarkDirty or
+  // layout changes) and Update() must run before the next Render().
+  bool NeedsUpdate() const;
   Recti stage_rect_px() const { return stage_rect_px_; }
   void MarkDirty();
   void OnViewportChanged();

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -126,6 +127,9 @@ struct Options {
   std::vector<std::pair<std::string, std::string>> providers;
   bool reset_layout = false;
   bool perf_log = false;
+  // 1 = vsync-locked present (default), 0 = present as soon as drawn. Exposed
+  // for on-device latency A/B measurements.
+  int swap_interval = 1;
 };
 
 bool ParseArgs(int argc, char** argv, Options& out) {
@@ -147,12 +151,177 @@ bool ParseArgs(int argc, char** argv, Options& out) {
       out.reset_layout = true;
     } else if (arg == "--perf-log") {
       out.perf_log = true;
+    } else if (arg == "--swap-interval" && i + 1 < argc) {
+      const std::string value = argv[++i];
+      if (value != "0" && value != "1") {
+        std::fprintf(stderr, "--swap-interval expects 0 or 1, got '%s'\n",
+                     value.c_str());
+        return false;
+      }
+      out.swap_interval = value == "1" ? 1 : 0;
     } else {
       std::fprintf(stderr, "Unknown argument: %s\n", arg.c_str());
     }
   }
   return true;
 }
+
+// --- latency instrumentation (--perf-log) ---------------------------------
+//
+// All timestamps come from SDL_GetTicksNS(), the same clock SDL stamps input
+// events with (event.common.timestamp), so the gaps below are directly
+// comparable:
+//   pen_wait       event timestamp -> our loop consumes it (queueing / how
+//                  long the loop was blocked in swap or draw work)
+//   present        poll done -> SDL_GL_SwapWindow returned (app-side present)
+//   input_latency  oldest pointer/pen event of the frame -> swap returned
+
+double NsToMs(Uint64 ns) { return static_cast<double>(ns) / 1e6; }
+
+double Percentile(std::vector<double> values, double fraction) {
+  if (values.empty()) return 0.0;
+  const size_t idx = static_cast<size_t>(
+      fraction * static_cast<double>(values.size() - 1));
+  std::nth_element(values.begin(), values.begin() + idx, values.end());
+  return values[idx];
+}
+
+struct FramePerf {
+  double update_ms = 0.0;
+  double render_ms = 0.0;
+  double canvas_ms = 0.0;
+  double swap_ms = 0.0;
+  double poll_ms = 0.0;
+  double present_ms = 0.0;  // poll done -> swap returned
+  double input_latency_ms = -1.0;  // < 0: no pointer/pen input this frame
+  double pen_wait_ms = 0.0;        // max pen wait this frame (0 = no pen event)
+  int pen_events = 0;
+};
+
+bool IsPenEvent(Uint32 type) {
+  return type == SDL_EVENT_PEN_DOWN || type == SDL_EVENT_PEN_UP ||
+         type == SDL_EVENT_PEN_MOTION || type == SDL_EVENT_PEN_AXIS;
+}
+
+bool IsPointerEvent(Uint32 type) {
+  return IsPenEvent(type) || type == SDL_EVENT_MOUSE_MOTION ||
+         type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+         type == SDL_EVENT_MOUSE_BUTTON_UP || type == SDL_EVENT_FINGER_DOWN ||
+         type == SDL_EVENT_FINGER_MOTION || type == SDL_EVENT_FINGER_UP;
+}
+
+// Rolling latency window. Reports every 120 rendered frames, or after 3 s when
+// frames are sparse (on-demand rendering while idle), and resets.
+class PerfWindow {
+ public:
+  static constexpr int kReportFrames = 120;
+  static constexpr Uint64 kReportIntervalNs = 3'000'000'000ULL;
+
+  void Reset(Uint64 now_ns, const PluginHost& plugins,
+             const Workbench& workbench) {
+    frames_ = 0;
+    idle_waits_ = 0;
+    pen_events_ = 0;
+    start_ns_ = now_ns;
+    sum_update_ = max_update_ = 0.0;
+    sum_render_ = max_render_ = 0.0;
+    sum_canvas_ = max_canvas_ = 0.0;
+    sum_swap_ = max_swap_ = 0.0;
+    sum_poll_ = max_poll_ = 0.0;
+    sum_present_ = max_present_ = 0.0;
+    swap_ms_.clear();
+    pen_wait_ms_.clear();
+    input_latency_ms_.clear();
+    last_lua_calls_ = plugins.lua_calls();
+    last_lua_ms_ = plugins.lua_time_ms();
+    last_presenter_runs_ = workbench.presenter_runs();
+    last_measures_ = workbench.measures();
+    last_docs_loaded_ = workbench.documents_loaded();
+  }
+
+  int frames() const { return frames_; }
+  void AddIdleWait() { ++idle_waits_; }
+
+  void Add(const FramePerf& f) {
+    ++frames_;
+    sum_update_ += f.update_ms;
+    max_update_ = std::max(max_update_, f.update_ms);
+    sum_render_ += f.render_ms;
+    max_render_ = std::max(max_render_, f.render_ms);
+    sum_canvas_ += f.canvas_ms;
+    max_canvas_ = std::max(max_canvas_, f.canvas_ms);
+    sum_swap_ += f.swap_ms;
+    max_swap_ = std::max(max_swap_, f.swap_ms);
+    sum_poll_ += f.poll_ms;
+    max_poll_ = std::max(max_poll_, f.poll_ms);
+    sum_present_ += f.present_ms;
+    max_present_ = std::max(max_present_, f.present_ms);
+    swap_ms_.push_back(f.swap_ms);
+    if (f.input_latency_ms >= 0.0) {
+      input_latency_ms_.push_back(f.input_latency_ms);
+    }
+    if (f.pen_events > 0) {
+      pen_events_ += f.pen_events;
+      pen_wait_ms_.push_back(f.pen_wait_ms);
+    }
+  }
+
+  // Logs and resets the window when due. Does nothing before the first frame.
+  void MaybeReport(Uint64 now_ns, PluginHost& plugins,
+                   const Workbench& workbench, const Recti& stage) {
+    if (frames_ == 0) return;
+    if (frames_ < kReportFrames && now_ns - start_ns_ < kReportIntervalNs) {
+      return;
+    }
+    const double n = static_cast<double>(frames_);
+    const std::uint64_t lua = plugins.lua_calls();
+    const double lua_ms = plugins.lua_time_ms();
+    const std::uint64_t presenter_runs = workbench.presenter_runs();
+    const std::uint64_t measures = workbench.measures();
+    const std::uint64_t docs = workbench.documents_loaded();
+    SDL_Log(
+        "perf: frames=%d span=%.2fs idle_waits=%d pen_events=%d | "
+        "update=%.2f/%.2fms render=%.2f/%.2fms canvas=%.2f/%.2fms "
+        "poll=%.2f/%.2fms swap=%.2f/%.2fms | "
+        "present=%.2f/%.2fms input_latency=%.2f/%.2fms pen_wait=%.2f/%.2fms "
+        "(p50/p95) | "
+        "lua_calls=+%llu(total %llu, +%.3fms) presenter_runs=+%llu "
+        "measures=+%llu documents_loaded=+%llu(total %llu) stage=%dx%d",
+        frames_, NsToMs(now_ns - start_ns_) / 1000.0, idle_waits_, pen_events_,
+        sum_update_ / n, max_update_, sum_render_ / n, max_render_,
+        sum_canvas_ / n, max_canvas_, sum_poll_ / n, max_poll_, sum_swap_ / n,
+        max_swap_, sum_present_ / n, max_present_,
+        Percentile(input_latency_ms_, 0.50), Percentile(input_latency_ms_, 0.95),
+        Percentile(pen_wait_ms_, 0.50), Percentile(pen_wait_ms_, 0.95),
+        static_cast<unsigned long long>(lua - last_lua_calls_),
+        static_cast<unsigned long long>(lua), lua_ms - last_lua_ms_,
+        static_cast<unsigned long long>(presenter_runs - last_presenter_runs_),
+        static_cast<unsigned long long>(measures - last_measures_),
+        static_cast<unsigned long long>(docs - last_docs_loaded_),
+        static_cast<unsigned long long>(docs), stage.w, stage.h);
+    Reset(now_ns, plugins, workbench);
+  }
+
+ private:
+  int frames_ = 0;
+  int idle_waits_ = 0;
+  int pen_events_ = 0;
+  Uint64 start_ns_ = 0;
+  double sum_update_ = 0.0, max_update_ = 0.0;
+  double sum_render_ = 0.0, max_render_ = 0.0;
+  double sum_canvas_ = 0.0, max_canvas_ = 0.0;
+  double sum_swap_ = 0.0, max_swap_ = 0.0;
+  double sum_poll_ = 0.0, max_poll_ = 0.0;
+  double sum_present_ = 0.0, max_present_ = 0.0;
+  std::vector<double> swap_ms_;
+  std::vector<double> pen_wait_ms_;
+  std::vector<double> input_latency_ms_;
+  std::uint64_t last_lua_calls_ = 0;
+  double last_lua_ms_ = 0.0;
+  std::uint64_t last_presenter_runs_ = 0;
+  std::uint64_t last_measures_ = 0;
+  std::uint64_t last_docs_loaded_ = 0;
+};
 
 }  // namespace
 
@@ -217,9 +386,15 @@ int main(int argc, char* argv[]) {
     SDL_Log("Ink renderer created (shader-based anti-aliasing)");
   }
 
-  if (!SDL_GL_SetSwapInterval(1)) {
+  if (!SDL_GL_SetSwapInterval(options.swap_interval)) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                "Warning: vsync unavailable: %s", SDL_GetError());
+                "Warning: swap interval %d unavailable: %s",
+                options.swap_interval, SDL_GetError());
+  } else {
+    int actual = -1;
+    SDL_GL_GetSwapInterval(&actual);
+    SDL_Log("Swap interval: requested %d, actual %d", options.swap_interval,
+            actual);
   }
 
   // Warm paper color for the page background.
@@ -260,27 +435,42 @@ int main(int argc, char* argv[]) {
               "placement; C clears; Esc closes menu/sheet or quits.");
 
       using Clock = std::chrono::steady_clock;
-      constexpr int kPerfEveryFrames = 120;
-      int perf_frames = 0;
-      double sum_canvas = 0.0, max_canvas = 0.0;
-      double sum_update = 0.0, max_update = 0.0;
-      double sum_render = 0.0, max_render = 0.0;
-      std::uint64_t last_lua_calls = plugins.lua_calls();
-      double last_lua_ms = plugins.lua_time_ms();
-      std::uint64_t last_presenter_runs = workbench.presenter_runs();
-      std::uint64_t last_measures = workbench.measures();
-      std::uint64_t last_docs_loaded = workbench.documents_loaded();
       auto ms_since = [](Clock::time_point a, Clock::time_point b) {
         return std::chrono::duration<double, std::milli>(b - a).count();
       };
+      PerfWindow perf;
+      perf.Reset(SDL_GetTicksNS(), plugins, workbench);
 
+      constexpr Uint64 kNoDeadline = ~Uint64{0};
       float pen_pressure = 0.5f;  // Latest SDL_PEN_AXIS_PRESSURE value.
       bool pen_on_ui = false;
       bool running = true;
 
+      // Event-driven scheduling: the loop sleeps in SDL_WaitEventTimeout when
+      // nothing changed and only presents a frame on input, an active stroke
+      // that still needs shape updates, or RmlUi's next animation deadline.
+      bool ui_dirty = true;     // workbench.Update() + RmlUi update render
+      bool frame_dirty = true;  // at least one present is needed
+      Uint64 ui_deadline_ns = kNoDeadline;
+
       while (running) {
-        SDL_Event event;
-        while (SDL_PollEvent(&event)) {
+        FramePerf frame;
+        Uint64 oldest_input_ts = 0;
+        const auto consume = [&](SDL_Event& event) {
+          const Uint64 consume_ns = SDL_GetTicksNS();
+          if (IsPointerEvent(event.type)) {
+            const Uint64 ts = event.common.timestamp;
+            if (ts != 0 && consume_ns >= ts) {
+              if (oldest_input_ts == 0 || ts < oldest_input_ts) {
+                oldest_input_ts = ts;
+              }
+              if (IsPenEvent(event.type)) {
+                ++frame.pen_events;
+                frame.pen_wait_ms =
+                    std::max(frame.pen_wait_ms, NsToMs(consume_ns - ts));
+              }
+            }
+          }
           switch (event.type) {
             case SDL_EVENT_QUIT:
               running = false;
@@ -288,19 +478,29 @@ int main(int argc, char* argv[]) {
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
               ui.OnPixelSizeChanged(event.window.data1, event.window.data2);
               workbench.OnViewportChanged();
+              ui_dirty = true;
+              frame_dirty = true;
               break;
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
               ui.ProcessEvent(event);  // RmlSDL updates the dp ratio
               workbench.OnViewportChanged();
+              ui_dirty = true;
+              frame_dirty = true;
               break;
             case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
               workbench.OnViewportChanged();
+              ui_dirty = true;
+              frame_dirty = true;
               break;
             case SDL_EVENT_SYSTEM_THEME_CHANGED:
               ui.SetDarkTheme(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK);
               workbench.MarkDirty();
+              ui_dirty = true;
+              frame_dirty = true;
               break;
             case SDL_EVENT_KEY_DOWN:
+              ui_dirty = true;
+              frame_dirty = true;
               if (!ui.ProcessEvent(event)) break;  // consumed by RmlUi/workbench
               if (event.key.key == SDLK_ESCAPE) {
                 if (!workbench.HandleBack()) running = false;
@@ -313,14 +513,25 @@ int main(int argc, char* argv[]) {
             case SDL_EVENT_TEXT_INPUT:
             case SDL_EVENT_TEXT_EDITING:
               ui.ProcessEvent(event);
+              ui_dirty = true;
+              frame_dirty = true;
               break;
             case SDL_EVENT_MOUSE_MOTION:
-              if (!canvas.IsDrawing()) {
+              if (canvas.IsDrawing()) {
+                // Track the drag so mouse/finger strokes follow the pointer.
+                canvas.AddMousePoint(event.motion.x, event.motion.y,
+                                     event.motion.timestamp);
+                frame_dirty = true;
+              } else {
                 ui.SetPointerTheme(true);
                 ui.ProcessEvent(event);
+                ui_dirty = true;
+                frame_dirty = true;
               }
               break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
+              ui_dirty = true;
+              frame_dirty = true;
               if (event.button.button != SDL_BUTTON_LEFT) {
                 ui.ProcessEvent(event);
                 break;
@@ -339,19 +550,27 @@ int main(int argc, char* argv[]) {
                 canvas.EndMouseStroke(event.button.x, event.button.y,
                                       event.button.timestamp);
                 SDL_CaptureMouse(false);
+                frame_dirty = true;
               } else {
                 ui.ProcessEvent(event);
+                ui_dirty = true;
+                frame_dirty = true;
               }
               break;
             case SDL_EVENT_MOUSE_WHEEL:
               ui.ProcessEvent(event);
+              ui_dirty = true;
+              frame_dirty = true;
               break;
             case SDL_EVENT_PEN_AXIS:
               if (event.paxis.axis == SDL_PEN_AXIS_PRESSURE) {
                 pen_pressure = ClampPressure(event.paxis.value);
               }
+              if (canvas.IsDrawing()) frame_dirty = true;
               break;
             case SDL_EVENT_PEN_DOWN: {
+              ui_dirty = true;
+              frame_dirty = true;
               if (canvas.IsDrawing()) break;
               ui.SetPointerTheme(false);
               ui.SendSyntheticMouse(event.ptouch.x, event.ptouch.y,
@@ -372,9 +591,12 @@ int main(int argc, char* argv[]) {
               if (canvas.IsDrawing()) {
                 canvas.AddPenPoint(event.pmotion.x, event.pmotion.y,
                                    event.pmotion.timestamp, pen_pressure);
+                frame_dirty = true;
               } else {
                 ui.SendSyntheticMouse(event.pmotion.x, event.pmotion.y,
                                       SDL_EVENT_MOUSE_MOTION);
+                ui_dirty = true;
+                frame_dirty = true;
               }
               break;
             case SDL_EVENT_PEN_UP:
@@ -382,30 +604,96 @@ int main(int argc, char* argv[]) {
                 canvas.EndPenStroke(event.ptouch.x, event.ptouch.y,
                                     event.ptouch.timestamp, pen_pressure);
                 SDL_CaptureMouse(false);
+                frame_dirty = true;
               } else if (pen_on_ui) {
                 ui.SendSyntheticMouse(event.ptouch.x, event.ptouch.y,
                                       SDL_EVENT_MOUSE_BUTTON_UP);
                 pen_on_ui = false;
+                ui_dirty = true;
+                frame_dirty = true;
               }
               break;
             case SDL_EVENT_FINGER_DOWN:
               ui.SetPointerTheme(false);
+              ui_dirty = true;
+              frame_dirty = true;
               break;
             case SDL_EVENT_WINDOW_MOUSE_LEAVE:
               ui.ProcessEvent(event);  // resets hover state
+              ui_dirty = true;
+              frame_dirty = true;
               break;
             default:
+              // Expose/restore/focus changes need a repaint of the window.
+              if (event.type >= SDL_EVENT_WINDOW_FIRST &&
+                  event.type <= SDL_EVENT_WINDOW_LAST) {
+                frame_dirty = true;
+              }
               break;
           }
+        };
+
+        // Sleep until an event or the next RmlUi animation deadline when there
+        // is nothing to draw. The swap no longer blocks idle input pickup
+        // because an idle app is not inside SDL_GL_SwapWindow at all.
+        const Uint64 loop_now = SDL_GetTicksNS();
+        Uint64 poll_start_ns = loop_now;
+        const bool deadline_due =
+            ui_deadline_ns != kNoDeadline && loop_now >= ui_deadline_ns;
+        if (!frame_dirty && !ui_dirty && !workbench.NeedsUpdate() &&
+            !deadline_due && !canvas.WantsAnimation()) {
+          int timeout_ms = -1;
+          if (ui_deadline_ns != kNoDeadline) {
+            const Uint64 remaining =
+                ui_deadline_ns > loop_now ? ui_deadline_ns - loop_now : 0;
+            const Uint64 rounded_ms = (remaining + 999'999) / 1'000'000;
+            timeout_ms = static_cast<int>(std::min<Uint64>(rounded_ms, 1000));
+          }
+          if (options.perf_log) perf.AddIdleWait();
+          SDL_Event first;
+          if (SDL_WaitEventTimeout(&first, timeout_ms)) {
+            poll_start_ns = SDL_GetTicksNS();
+            consume(first);
+            SDL_Event extra;
+            while (SDL_PollEvent(&extra)) consume(extra);
+          } else {
+            poll_start_ns = SDL_GetTicksNS();
+          }
+        } else {
+          SDL_Event event;
+          while (SDL_PollEvent(&event)) consume(event);
+        }
+        const Uint64 poll_done_ns = SDL_GetTicksNS();
+
+        if (!running) break;
+
+        const bool deadline_now = ui_deadline_ns != kNoDeadline &&
+                                  poll_done_ns >= ui_deadline_ns;
+        const bool want_update =
+            ui_dirty || workbench.NeedsUpdate() || deadline_now;
+        if (!frame_dirty && !want_update && !canvas.WantsAnimation()) {
+          continue;
         }
 
-        const auto t_canvas0 = Clock::now();
-        canvas.Update(SDL_GetTicksNS());
         const auto t_update0 = Clock::now();
-        workbench.Update();
+        if (want_update) {
+          workbench.Update();
+          ui_dirty = false;
+          const double delay_s = ui.NextUpdateDelay();
+          if (std::isfinite(delay_s)) {
+            const Uint64 delay_ns =
+                static_cast<Uint64>(std::max(0.0, delay_s) * 1e9);
+            ui_deadline_ns = poll_done_ns + delay_ns;
+          } else {
+            ui_deadline_ns = kNoDeadline;
+          }
+        }
         const auto t_update1 = Clock::now();
+
         const Recti stage = workbench.stage_rect_px();
         canvas.SetStageRect(stage);
+        const auto t_canvas0 = Clock::now();
+        canvas.Update(SDL_GetTicksNS());
 
         int width = 0;
         int height = 0;
@@ -422,50 +710,30 @@ int main(int argc, char* argv[]) {
         const auto t_canvas1 = Clock::now();
         workbench.Render();
         const auto t_render1 = Clock::now();
+        frame_dirty = false;
+
+        if (!draw_ok) {
+          running = false;
+          break;
+        }
+        const auto t_swap0 = Clock::now();
+        SDL_GL_SwapWindow(glc.window);
+        const auto t_swap1 = Clock::now();
 
         if (options.perf_log) {
-          ++perf_frames;
-          sum_canvas += ms_since(t_canvas0, t_canvas1);
-          max_canvas = std::max(max_canvas, ms_since(t_canvas0, t_canvas1));
-          sum_update += ms_since(t_update0, t_update1);
-          max_update = std::max(max_update, ms_since(t_update0, t_update1));
-          sum_render += ms_since(t_canvas1, t_render1);
-          max_render = std::max(max_render, ms_since(t_canvas1, t_render1));
-          if (perf_frames >= kPerfEveryFrames) {
-            const std::uint64_t lua = plugins.lua_calls();
-            const double lua_ms = plugins.lua_time_ms();
-            const std::uint64_t presenter_runs = workbench.presenter_runs();
-            const std::uint64_t measures = workbench.measures();
-            const std::uint64_t docs = workbench.documents_loaded();
-            SDL_Log(
-                "perf: frames=%d update=%.2fms(max %.2f) render=%.2fms(max "
-                "%.2f) canvas=%.2fms(max %.2f) | lua_calls=+%llu(total %llu, "
-                "+%.3fms) presenter_runs=+%llu measures=+%llu "
-                "documents_loaded=+%llu(total %llu) stage=%dx%d",
-                perf_frames, sum_update / perf_frames, max_update,
-                sum_render / perf_frames, max_render, sum_canvas / perf_frames,
-                max_canvas,
-                static_cast<unsigned long long>(lua - last_lua_calls),
-                static_cast<unsigned long long>(lua), lua_ms - last_lua_ms,
-                static_cast<unsigned long long>(presenter_runs -
-                                                last_presenter_runs),
-                static_cast<unsigned long long>(measures - last_measures),
-                static_cast<unsigned long long>(docs - last_docs_loaded),
-                static_cast<unsigned long long>(docs), stage.w, stage.h);
-            perf_frames = 0;
-            sum_canvas = max_canvas = 0.0;
-            sum_update = max_update = 0.0;
-            sum_render = max_render = 0.0;
-            last_lua_calls = lua;
-            last_lua_ms = lua_ms;
-            last_presenter_runs = presenter_runs;
-            last_measures = measures;
-            last_docs_loaded = docs;
+          const Uint64 swap_done_ns = SDL_GetTicksNS();
+          frame.update_ms = want_update ? ms_since(t_update0, t_update1) : 0.0;
+          frame.render_ms = ms_since(t_canvas1, t_render1);
+          frame.canvas_ms = ms_since(t_canvas0, t_canvas1);
+          frame.swap_ms = ms_since(t_swap0, t_swap1);
+          frame.poll_ms = NsToMs(poll_done_ns - poll_start_ns);
+          frame.present_ms = NsToMs(swap_done_ns - poll_done_ns);
+          if (oldest_input_ts != 0) {
+            frame.input_latency_ms = NsToMs(swap_done_ns - oldest_input_ts);
           }
+          perf.Add(frame);
+          perf.MaybeReport(swap_done_ns, plugins, workbench, stage);
         }
-
-        if (!draw_ok) running = false;
-        SDL_GL_SwapWindow(glc.window);
       }
     }
   }

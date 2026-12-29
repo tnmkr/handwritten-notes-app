@@ -38,6 +38,11 @@ class Canvas {
   void EndPenStroke(float window_x, float window_y, Uint64 timestamp_ns,
                     float pressure);
 
+  // True while the active stroke still wants UpdateShape() calls (queued
+  // inputs, a pending finish, or time-dependent brush behavior), so the
+  // application should produce another frame even without new input events.
+  bool WantsAnimation() const;
+
   // Feeds queued inputs to Ink, advances the active stroke and finishes it
   // when its end sample has arrived.
   void Update(Uint64 now_ns);

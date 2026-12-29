@@ -141,6 +141,12 @@ void Canvas::EndPenStroke(float window_x, float window_y, Uint64 timestamp_ns,
   EndStrokeInput(ActiveInput::kPen, window_x, window_y, timestamp_ns, pressure);
 }
 
+bool Canvas::WantsAnimation() const {
+  if (active_input_ == ActiveInput::kNone) return false;
+  if (!pending_inputs_.IsEmpty() || finish_requested_) return true;
+  return active_stroke_.NeedsUpdate();
+}
+
 void Canvas::Update(Uint64 now_ns) {
   if (active_input_ == ActiveInput::kNone) return;
 

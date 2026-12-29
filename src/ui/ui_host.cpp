@@ -5,6 +5,7 @@
 #include <RmlUi/Core/Log.h>
 
 #include <algorithm>
+#include <limits>
 
 #include "ui/rmlui/RmlUi_Platform_SDL.h"
 #include "ui/rmlui/RmlUi_Renderer_GL3.h"
@@ -198,6 +199,11 @@ bool UiHost::SendSyntheticMouse(float window_x, float window_y,
 
 void UiHost::Update() {
   if (context_ != nullptr) context_->Update();
+}
+
+double UiHost::NextUpdateDelay() const {
+  if (context_ == nullptr) return std::numeric_limits<double>::infinity();
+  return context_->GetNextUpdateDelay();
 }
 
 void UiHost::Render() {

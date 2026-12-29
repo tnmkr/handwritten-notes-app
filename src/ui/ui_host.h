@@ -53,6 +53,10 @@ class UiHost {
   void SetPointerHook(PointerHook hook) { pointer_hook_ = std::move(hook); }
   void Update();
   void Render();
+  // Seconds until RmlUi wants Update()/Render() again for animations,
+  // transitions, smooth scrolling or blinking cursors. Infinity means "wait
+  // for input". Only meaningful after Update().
+  double NextUpdateDelay() const;
   Rml::Element* root_element();
 
  private:
