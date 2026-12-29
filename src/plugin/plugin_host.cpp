@@ -156,8 +156,11 @@ void InstructionHook(lua_State* L, lua_Debug* /*ar*/) {
   plugin->instructions_used += static_cast<std::uint64_t>(kHookCount);
   if (plugin->instructions_used > plugin->instruction_budget) {
     plugin->budget_exhausted = true;
-    luaL_error(L, "instruction budget exceeded (%llu instructions)",
-               static_cast<unsigned long long>(plugin->instruction_budget));
+    char message[96];
+    std::snprintf(message, sizeof(message),
+                  "instruction budget exceeded (%llu instructions)",
+                  static_cast<unsigned long long>(plugin->instruction_budget));
+    luaL_error(L, "%s", message);
   }
 }
 
