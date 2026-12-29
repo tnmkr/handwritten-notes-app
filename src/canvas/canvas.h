@@ -1,0 +1,77 @@
+#pragma once
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_opengles2.h>
+
+#include <vector>
+
+#include "ink/brush/brush.h"
+#include "ink/geometry/affine_transform.h"
+#include "ink/rendering/opengl/opengl_renderer.h"
+#include "ink/strokes/in_progress_stroke.h"
+#include "ink/strokes/input/stroke_input_batch.h"
+#include "ink/strokes/stroke.h"
+#include "ui/rect.h"
+
+// Extracted stroke state + Ink rendering. Coordinates are stage-relative: SDL
+// window logical coordinates are converted to framebuffer pixels and the stage
+// origin (computed by the workbench) is subtracted.
+class Canvas {
+ public:
+  Canvas(SDL_Window* window, ink::rendering::opengl::OpenGlRenderer& renderer);
+
+  bool IsDrawing() const { return active_input_ != ActiveInput::kNone; }
+
+  // Stage rect in framebuffer pixels; pointer/canvas coords are relative to it.
+  void SetStageRect(const Recti& stage_px) { stage_px_ = stage_px; }
+  const Recti& stage_rect() const { return stage_px_; }
+
+  void BeginMouseStroke(const ink::Brush& brush, float window_x, float window_y,
+                        Uint64 timestamp_ns);
+  void AddMousePoint(float window_x, float window_y, Uint64 timestamp_ns);
+  void EndMouseStroke(float window_x, float window_y, Uint64 timestamp_ns);
+
+  void BeginPenStroke(const ink::Brush& brush, float window_x, float window_y,
+                      Uint64 timestamp_ns, float pressure);
+  void AddPenPoint(float window_x, float window_y, Uint64 timestamp_ns,
+                   float pressure);
+  void EndPenStroke(float window_x, float window_y, Uint64 timestamp_ns,
+                    float pressure);
+
+  // Feeds queued inputs to Ink, advances the active stroke and finishes it
+  // when its end sample has arrived.
+  void Update(Uint64 now_ns);
+  // Draws finished strokes and the active stroke. Returns false on a renderer
+  // error (caller stops the loop).
+  bool Draw(const ink::AffineTransform& canvas_to_ndc);
+  void Clear();
+
+ private:
+  enum class ActiveInput { kNone, kMouse, kPen };
+
+  ink::Point WindowToCanvas(float window_x, float window_y) const;
+  ink::StrokeInput MakeMouseInput(float window_x, float window_y,
+                                  ink::Duration32 elapsed_time) const;
+  ink::StrokeInput MakePenInput(float window_x, float window_y,
+                                ink::Duration32 elapsed_time,
+                                float pressure) const;
+  void AppendInput(ink::StrokeInputBatch& batch,
+                   const ink::StrokeInput& input);
+  void BeginStroke(ActiveInput input, const ink::Brush& brush, float x, float y,
+                   Uint64 timestamp_ns, float pressure);
+  void AddPoint(ActiveInput input, float x, float y, Uint64 timestamp_ns,
+                float pressure);
+  void EndStrokeInput(ActiveInput input, float x, float y, Uint64 timestamp_ns,
+                      float pressure);
+
+  SDL_Window* window_ = nullptr;
+  ink::rendering::opengl::OpenGlRenderer& renderer_;
+  Recti stage_px_;
+
+  std::vector<ink::Stroke> finished_strokes_;
+  ink::InProgressStroke active_stroke_;
+  ink::StrokeInputBatch pending_inputs_;
+  Uint64 stroke_start_ns_ = 0;
+  ActiveInput active_input_ = ActiveInput::kNone;
+  bool finish_requested_ = false;
+};

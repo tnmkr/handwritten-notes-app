@@ -2,19 +2,21 @@
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_opengles2.h>
 
-#include <optional>
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <utility>
 #include <vector>
 
-#include "ink/brush/brush.h"
-#include "ink/brush/stock_brushes.h"
-#include "ink/color/color.h"
+#include "app/pen_service.h"
+#include "canvas/canvas.h"
 #include "ink/geometry/affine_transform.h"
 #include "ink/rendering/opengl/opengl_renderer.h"
-#include "ink/strokes/in_progress_stroke.h"
-#include "ink/strokes/input/stroke_input.h"
-#include "ink/strokes/input/stroke_input_batch.h"
-#include "ink/strokes/stroke.h"
-#include "ink/types/duration.h"
+#include "plugin/plugin_host.h"
+#include "ui/ui_host.h"
+#include "ui/workbench.h"
 
 namespace {
 
@@ -38,7 +40,8 @@ template <typename Fn>
 bool LoadGlFn(const char* name, Fn* out) {
   *out = reinterpret_cast<Fn>(LoadGlProc(name));
   if (*out == nullptr) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not load GL function: %s", name);
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "Could not load GL function: %s", name);
     return false;
   }
   return true;
@@ -57,51 +60,35 @@ const char* GlString(const GlApi& gl, GLenum name) {
   return value != nullptr ? reinterpret_cast<const char*>(value) : "(null)";
 }
 
-void RequestCommonAttributes() {
-  SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
-  SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-}
-
-void RequestEs30Attributes() {
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-}
-
-void RequestDesktopGl43Attributes() {
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-}
-
 struct GlContext {
   SDL_Window* window = nullptr;
   SDL_GLContext context = nullptr;
   const char* kind = "";
 };
 
-// Creates a window with an OpenGL context. OpenGL ES 3.0 is tried first;
-// on desktop, if the driver cannot provide it, we fall back to desktop GL 4.3.
+// Desktop targets OpenGL 4.3 core only; Android targets GLES 3.2 (RmlUi's GL3
+// renderer compiles its shaders as `#version 320 es` on Android).
 GlContext CreateGlContext() {
-  constexpr SDL_WindowFlags kWindowFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
-  RequestCommonAttributes();
+  constexpr SDL_WindowFlags kWindowFlags = SDL_WINDOW_OPENGL |
+                                           SDL_WINDOW_RESIZABLE |
+                                           SDL_WINDOW_HIGH_PIXEL_DENSITY;
+  SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+  SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
-  RequestEs30Attributes();
-  SDL_Window* window = SDL_CreateWindow("Handwritten Notes", 1280, 720, kWindowFlags);
-  if (window != nullptr) {
-    SDL_GLContext context = SDL_GL_CreateContext(window);
-    if (context != nullptr) {
-      return {window, context, "OpenGL ES 3.0"};
-    }
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "OpenGL ES 3.0 context failed: %s", SDL_GetError());
-    SDL_DestroyWindow(window);
-  } else {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, 
-      "Window creation (ES attributes) failed: %s", SDL_GetError());
-  }
+#ifdef __ANDROID__
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+  constexpr const char* kKind = "OpenGL ES 3.2";
+#else
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+  constexpr const char* kKind = "Desktop OpenGL 4.3 core";
+#endif
 
-  RequestDesktopGl43Attributes();
-  window = SDL_CreateWindow("Handwritten Notes", 1280, 720, kWindowFlags);
+  SDL_Window* window =
+      SDL_CreateWindow("Handwritten Notes", 1280, 720, kWindowFlags);
   if (window == nullptr) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_CreateWindow failed: %s",
                  SDL_GetError());
@@ -109,123 +96,76 @@ GlContext CreateGlContext() {
   }
   SDL_GLContext context = SDL_GL_CreateContext(window);
   if (context == nullptr) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Desktop OpenGL 4.3 context failed: %s", SDL_GetError());
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s context failed: %s", kKind,
+                 SDL_GetError());
     SDL_DestroyWindow(window);
     return {};
   }
-  return {window, context, "Desktop OpenGL 4.3 core (fallback)"};
+  return {window, context, kKind};
 }
 
 // Maps canvas pixel coordinates (top-left origin, Y down) to OpenGL NDC
 // ([-1, 1] on both axes, (-1, 1) at top-left, Y up):
-//   x_ndc = (2/ width)*x - 1
-//   y_ndc = 1 - (2/ height)*y
+//   x_ndc = (2 / width) * x - 1
+//   y_ndc = 1 - (2 / height) * y
 ink::AffineTransform CanvasToNdc(int width, int height) {
   const float sx = width > 0 ? 2.0f / static_cast<float>(width) : 0.0f;
   const float sy = height > 0 ? -2.0f / static_cast<float>(height) : 0.0f;
-  // AffineTransform(m00, m10, m20, m01, m11, m21):
-  //   x' = m00 * x + m01 * y + m20
-  //   y' = m10 * x + m11 * y + m21
   return ink::AffineTransform(sx, 0.0f, -1.0f, 0.0f, sy, 1.0f);
 }
 
-// Converts SDL window coordinates (logical points) to framebuffer pixels,
-// which are our canvas coordinates.
-ink::Point WindowToCanvas(SDL_Window* window, float window_x, float window_y) {
-  int window_width = 0;
-  int window_height = 0;
-  int pixel_width = 0;
-  int pixel_height = 0;
-  SDL_GetWindowSize(window, &window_width, &window_height);
-  SDL_GetWindowSizeInPixels(window, &pixel_width, &pixel_height);
-  const float sx =
-      window_width > 0 ? static_cast<float>(pixel_width) / window_width : 1.0f;
-  const float sy = window_height > 0
-                       ? static_cast<float>(pixel_height) / window_height
-                       : 1.0f;
-  return {window_x * sx, window_y * sy};
-}
-
-// Nanoseconds on SDL's monotonic clock -> Ink's stroke-relative duration.
-ink::Duration32 NanosToDuration(Uint64 nanoseconds) {
-  return ink::Duration32::Seconds(
-      static_cast<float>(static_cast<double>(nanoseconds) / 1e9));
-}
-
-// One mouse/touch sample. A mouse has no real pressure, so we report a constant
-// 0.5 so the pressure-sensitive pen has a sensible width. Every input of a
-// stroke must agree on tool type and on which optional attributes exist.
-ink::StrokeInput MakeMouseInput(SDL_Window* window, float window_x,
-                                float window_y,
-                                ink::Duration32 elapsed_time) {
-  ink::StrokeInput input;
-  input.tool_type = ink::StrokeInput::ToolType::kMouse;
-  input.position = WindowToCanvas(window, window_x, window_y);
-  input.elapsed_time = elapsed_time;
-  input.pressure = 0.5f;
-  return input;
-}
-
-// Which input device owns the stroke currently being drawn.
-enum class ActiveInput { kNone, kMouse, kPen };
-
 // Clamps pen pressure to Ink's valid [0, 1] range (and maps NaN to 0).
 float ClampPressure(float pressure) {
-  if (!(pressure >= 0.0f)) {
-    return 0.0f;  // Also catches NaN.
-  }
-  if (pressure > 1.0f) {
-    return 1.0f;
-  }
+  if (!(pressure >= 0.0f)) return 0.0f;
+  if (pressure > 1.0f) return 1.0f;
   return pressure;
 }
 
-// One stylus sample: stylus tool type with real pen pressure, which Ink's
-// pressure-sensitive brush turns into variable stroke width.
-ink::StrokeInput MakePenInput(SDL_Window* window, float window_x,
-                              float window_y, ink::Duration32 elapsed_time,
-                              float pressure) {
-  ink::StrokeInput input;
-  input.tool_type = ink::StrokeInput::ToolType::kStylus;
-  input.position = WindowToCanvas(window, window_x, window_y);
-  input.elapsed_time = elapsed_time;
-  input.pressure = ClampPressure(pressure);
-  return input;
-}
+struct Options {
+  std::vector<std::filesystem::path> plugin_dirs;
+  std::vector<std::pair<std::string, std::string>> providers;
+  bool reset_layout = false;
+  bool perf_log = false;
+};
 
-// Appends `input` to `batch`, skipping it when it repeats the previous queued
-// sample's position and time. SDL commonly delivers a mouse-move and the
-// button release with identical coordinates and timestamps, and Ink rejects
-// duplicate position+time pairs, so we filter them before validation.
-void AppendInput(ink::StrokeInputBatch& batch, const ink::StrokeInput& input) {
-  if (!batch.IsEmpty()) {
-    const ink::StrokeInput previous = batch.Last();
-    if (previous.position == input.position &&
-        previous.elapsed_time == input.elapsed_time) {
-      return;
+bool ParseArgs(int argc, char** argv, Options& out) {
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg == "--plugin" && i + 1 < argc) {
+      out.plugin_dirs.emplace_back(argv[++i]);
+    } else if (arg == "--provider" && i + 1 < argc) {
+      const std::string spec = argv[++i];
+      const size_t eq = spec.find('=');
+      if (eq == std::string::npos || eq == 0 || eq + 1 >= spec.size()) {
+        std::fprintf(stderr,
+                     "--provider expects <panel_id>=<plugin_id>, got '%s'\n",
+                     spec.c_str());
+        return false;
+      }
+      out.providers.emplace_back(spec.substr(0, eq), spec.substr(eq + 1));
+    } else if (arg == "--reset-layout") {
+      out.reset_layout = true;
+    } else if (arg == "--perf-log") {
+      out.perf_log = true;
+    } else {
+      std::fprintf(stderr, "Unknown argument: %s\n", arg.c_str());
     }
   }
-  const absl::Status status = batch.Append(input);
-  if (!status.ok()) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Ignored invalid input: %s",
-                 status.ToString().c_str());
-  }
+  return true;
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  (void)argc;
-  (void)argv;
+  Options options;
+  if (!ParseArgs(argc, argv, options)) return 2;
 
   // Pen input is handled natively below (SDL_EVENT_PEN_*), including pressure.
   // Without this, SDL would also synthesize touch/mouse events for the pen,
-  // which would draw a second, pressure-less stroke. Finger touch → mouse
+  // which would draw a second, pressure-less stroke. Finger touch -> mouse
   // synthesis (SDL_HINT_TOUCH_MOUSE_EVENTS) stays enabled by default.
   SDL_SetHint(SDL_HINT_PEN_MOUSE_EVENTS, "0");
   SDL_SetHint(SDL_HINT_PEN_TOUCH_EVENTS, "0");
-
 
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init failed: %s",
@@ -254,10 +194,6 @@ int main(int argc, char* argv[]) {
   SDL_Log("GL_SHADING_LANGUAGE_VERSION: %s",
           GlString(gl, GL_SHADING_LANGUAGE_VERSION));
 
-  int stencil_bits = 0;
-  SDL_GL_GetAttribute(SDL_GL_STENCIL_SIZE, &stencil_bits);
-  SDL_Log("Stencil bits: %d", stencil_bits);
-
   using ink::rendering::opengl::OpenGlRenderer;
   OpenGlRenderer::Options ink_options = OpenGlRenderer::DefaultOptions();
   ink_options.get_proc_address = &LoadGlProc;
@@ -281,22 +217,6 @@ int main(int argc, char* argv[]) {
     SDL_Log("Ink renderer created (shader-based anti-aliasing)");
   }
 
-  // One brush is reused for every stroke drawn with the mouse.
-  absl::StatusOr<ink::Brush> brush_or = ink::Brush::Create(
-      ink::stock_brushes::PressurePen(), ink::Color::Black(),
-      /*size=*/28.0f, /*epsilon=*/0.25f);
-  if (!brush_or.ok()) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Brush::Create failed: %s",
-                 brush_or.status().ToString().c_str());
-    renderer->Destroy();
-    SDL_GL_DestroyContext(glc.context);
-    SDL_DestroyWindow(glc.window);
-    SDL_Quit();
-    return 1;
-  }
-  const ink::Brush brush = *brush_or;
-  SDL_Log("Controls: drag with mouse, finger, or pen to draw; C clears; Esc quits.");
-
   if (!SDL_GL_SetSwapInterval(1)) {
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                 "Warning: vsync unavailable: %s", SDL_GetError());
@@ -307,172 +227,249 @@ int main(int argc, char* argv[]) {
   constexpr float kPaperG = 0.94f;
   constexpr float kPaperB = 0.90f;
 
-  std::vector<ink::Stroke> finished_strokes;  // Canvas pixel coordinates.
-  ink::InProgressStroke active_stroke;        // Stroke currently being drawn.
-  ink::StrokeInputBatch pending_inputs;       // Not yet handed to Ink.
-  Uint64 stroke_start_ns = 0;
-  ActiveInput active_input = ActiveInput::kNone;
-  bool finish_requested = false;
-  float pen_pressure = 0.5f;  // Latest SDL_PEN_AXIS_PRESSURE value.
+  int exit_code = 0;
+  {
+    // Construction order is load-bearing: PenService outlives the UI stack,
+    // Workbench outlives PluginHost and both outlive UiHost.
+    PenService pen;
 
-  bool running = true;
-  while (running) {
-    SDL_Event event;
-    while (SDL_PollEvent(&event)) {
-      if (event.type == SDL_EVENT_QUIT) {
-        running = false;
-      } else if (event.type == SDL_EVENT_KEY_DOWN &&
-                 event.key.key == SDLK_ESCAPE) {
-        running = false;
-      } else if (event.type == SDL_EVENT_KEY_DOWN &&
-                 event.key.key == SDLK_C) {
-        finished_strokes.clear();
-        if (active_input != ActiveInput::kNone) {
-          active_stroke.Clear();
-          pending_inputs.Clear();
-          active_input = ActiveInput::kNone;
-          finish_requested = false;
-        }
-      } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
-                 event.button.button == SDL_BUTTON_LEFT &&
-                 active_input == ActiveInput::kNone) {
-        // Desktop mouse, and SDL's synthetic mouse events from single-finger
-        // touch on Android: pressure-less input at a fixed medium pressure.
-        stroke_start_ns = event.button.timestamp;
-        active_stroke.Start(brush);
-        pending_inputs.Clear();
-        active_input = ActiveInput::kMouse;
-        finish_requested = false;
-        AppendInput(pending_inputs,
-                    MakeMouseInput(glc.window, event.button.x, event.button.y,
-                                   ink::Duration32::Zero()));
-      } else if (event.type == SDL_EVENT_MOUSE_MOTION &&
-                 active_input == ActiveInput::kMouse) {
-        const Uint64 delta_ns = event.motion.timestamp - stroke_start_ns;
-        AppendInput(pending_inputs,
-                    MakeMouseInput(glc.window, event.motion.x, event.motion.y,
-                                   NanosToDuration(delta_ns)));
-      } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
-                 event.button.button == SDL_BUTTON_LEFT &&
-                 active_input == ActiveInput::kMouse) {
-        const Uint64 delta_ns = event.button.timestamp - stroke_start_ns;
-        AppendInput(pending_inputs,
-                    MakeMouseInput(glc.window, event.button.x,
-                                   event.button.y, NanosToDuration(delta_ns)));
-        finish_requested = true;
-      } else if (event.type == SDL_EVENT_PEN_AXIS &&
-                 event.paxis.axis == SDL_PEN_AXIS_PRESSURE) {
-        // Pressure arrives as its own axis event, separate from position.
-        pen_pressure = ClampPressure(event.paxis.value);
-      } else if (event.type == SDL_EVENT_PEN_DOWN &&
-                 active_input == ActiveInput::kNone) {
-        stroke_start_ns = event.ptouch.timestamp;
-        active_stroke.Start(brush);
-        pending_inputs.Clear();
-        active_input = ActiveInput::kPen;
-        finish_requested = false;
-        AppendInput(pending_inputs,
-                    MakePenInput(glc.window, event.ptouch.x, event.ptouch.y,
-                                 ink::Duration32::Zero(), pen_pressure));
-      } else if (event.type == SDL_EVENT_PEN_MOTION &&
-                 active_input == ActiveInput::kPen) {
-        const Uint64 delta_ns = event.pmotion.timestamp - stroke_start_ns;
-        AppendInput(pending_inputs,
-                    MakePenInput(glc.window, event.pmotion.x, event.pmotion.y,
-                                 NanosToDuration(delta_ns), pen_pressure));
-      } else if (event.type == SDL_EVENT_PEN_UP &&
-                 active_input == ActiveInput::kPen) {
-        const Uint64 delta_ns = event.ptouch.timestamp - stroke_start_ns;
-        AppendInput(pending_inputs,
-                    MakePenInput(glc.window, event.ptouch.x, event.ptouch.y,
-                                 NanosToDuration(delta_ns), pen_pressure));
-        finish_requested = true;
+    int pixel_w = 0;
+    int pixel_h = 0;
+    SDL_GetWindowSizeInPixels(glc.window, &pixel_w, &pixel_h);
+    UiHost ui(glc.window, pixel_w, pixel_h);
+    if (!ui.ok()) {
+      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "UI host failed to initialise");
+      exit_code = 1;
+    } else {
+      Workbench workbench(ui, pen);
+      workbench.LoadLayout(options.reset_layout);
+      for (const auto& [panel_id, plugin_id] : options.providers) {
+        workbench.SetProviderOverride(panel_id, plugin_id);
       }
-    }
-
-    // Feed new inputs to Ink and update the active stroke's geometry.
-    if (active_input != ActiveInput::kNone) {
-      if (!pending_inputs.IsEmpty()) {
-        const absl::Status status = active_stroke.EnqueueInputs(pending_inputs, {});
-        pending_inputs.Clear();
-        if (!status.ok()) {
-          SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                       "EnqueueInputs failed: %s", status.ToString().c_str());
-        }
+      PluginHost plugins(workbench, ui);
+      plugins.LoadBundled("core");
+      for (const auto& dir : options.plugin_dirs) {
+        plugins.LoadDir(dir);
       }
+      workbench.ApplyProviderOverrides();
+      workbench.SetScreen("editor");
 
-      const ink::Duration32 now_time = NanosToDuration(SDL_GetTicksNS() - stroke_start_ns);
-      if (finish_requested) {
-        active_stroke.FinishInputs();
-        for (int i = 0; i < 8 && active_stroke.NeedsUpdate(); ++i) {
-          const absl::Status status = active_stroke.UpdateShape(now_time);
-          if (!status.ok()) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "UpdateShape failed: %s",
-                         status.ToString().c_str());
-            break;
+      Canvas canvas(glc.window, *renderer);
+
+      SDL_Log("Controls: draw with mouse/finger/pen; use panel chrome for "
+              "placement; C clears; Esc closes menu/sheet or quits.");
+
+      using Clock = std::chrono::steady_clock;
+      constexpr int kPerfEveryFrames = 120;
+      int perf_frames = 0;
+      double sum_canvas = 0.0, max_canvas = 0.0;
+      double sum_update = 0.0, max_update = 0.0;
+      double sum_render = 0.0, max_render = 0.0;
+      std::uint64_t last_lua_calls = plugins.lua_calls();
+      double last_lua_ms = plugins.lua_time_ms();
+      std::uint64_t last_presenter_runs = workbench.presenter_runs();
+      std::uint64_t last_measures = workbench.measures();
+      std::uint64_t last_docs_loaded = workbench.documents_loaded();
+      auto ms_since = [](Clock::time_point a, Clock::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+      };
+
+      float pen_pressure = 0.5f;  // Latest SDL_PEN_AXIS_PRESSURE value.
+      bool pen_on_ui = false;
+      bool running = true;
+
+      while (running) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+          switch (event.type) {
+            case SDL_EVENT_QUIT:
+              running = false;
+              break;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+              ui.OnPixelSizeChanged(event.window.data1, event.window.data2);
+              workbench.OnViewportChanged();
+              break;
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+              ui.ProcessEvent(event);  // RmlSDL updates the dp ratio
+              workbench.OnViewportChanged();
+              break;
+            case SDL_EVENT_SYSTEM_THEME_CHANGED:
+              ui.SetDarkTheme(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK);
+              workbench.MarkDirty();
+              break;
+            case SDL_EVENT_KEY_DOWN:
+              if (!ui.ProcessEvent(event)) break;  // consumed by RmlUi/workbench
+              if (event.key.key == SDLK_ESCAPE) {
+                if (!workbench.HandleBack()) running = false;
+              } else if (event.key.key == SDLK_C &&
+                         !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {
+                canvas.Clear();
+              }
+              break;
+            case SDL_EVENT_KEY_UP:
+            case SDL_EVENT_TEXT_INPUT:
+            case SDL_EVENT_TEXT_EDITING:
+              ui.ProcessEvent(event);
+              break;
+            case SDL_EVENT_MOUSE_MOTION:
+              if (!canvas.IsDrawing()) {
+                ui.SetPointerTheme(true);
+                ui.ProcessEvent(event);
+              }
+              break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+              if (event.button.button != SDL_BUTTON_LEFT) {
+                ui.ProcessEvent(event);
+                break;
+              }
+              if (canvas.IsDrawing()) break;
+              ui.SetPointerTheme(true);
+              ui.SendSyntheticMouse(event.button.x, event.button.y,
+                                    SDL_EVENT_MOUSE_MOTION);
+              if (!ui.ProcessEvent(event)) break;  // UI/chrome owns the press
+              canvas.BeginMouseStroke(pen.brush(), event.button.x,
+                                      event.button.y, event.button.timestamp);
+              SDL_CaptureMouse(true);
+              break;
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+              if (canvas.IsDrawing()) {
+                canvas.EndMouseStroke(event.button.x, event.button.y,
+                                      event.button.timestamp);
+                SDL_CaptureMouse(false);
+              } else {
+                ui.ProcessEvent(event);
+              }
+              break;
+            case SDL_EVENT_MOUSE_WHEEL:
+              ui.ProcessEvent(event);
+              break;
+            case SDL_EVENT_PEN_AXIS:
+              if (event.paxis.axis == SDL_PEN_AXIS_PRESSURE) {
+                pen_pressure = ClampPressure(event.paxis.value);
+              }
+              break;
+            case SDL_EVENT_PEN_DOWN: {
+              if (canvas.IsDrawing()) break;
+              ui.SetPointerTheme(false);
+              ui.SendSyntheticMouse(event.ptouch.x, event.ptouch.y,
+                                    SDL_EVENT_MOUSE_MOTION);
+              const bool not_on_ui = ui.SendSyntheticMouse(
+                  event.ptouch.x, event.ptouch.y, SDL_EVENT_MOUSE_BUTTON_DOWN);
+              if (!not_on_ui) {
+                pen_on_ui = true;
+                break;
+              }
+              pen_on_ui = false;
+              canvas.BeginPenStroke(pen.brush(), event.ptouch.x, event.ptouch.y,
+                                    event.ptouch.timestamp, pen_pressure);
+              SDL_CaptureMouse(true);
+              break;
+            }
+            case SDL_EVENT_PEN_MOTION:
+              if (canvas.IsDrawing()) {
+                canvas.AddPenPoint(event.pmotion.x, event.pmotion.y,
+                                   event.pmotion.timestamp, pen_pressure);
+              } else {
+                ui.SendSyntheticMouse(event.pmotion.x, event.pmotion.y,
+                                      SDL_EVENT_MOUSE_MOTION);
+              }
+              break;
+            case SDL_EVENT_PEN_UP:
+              if (canvas.IsDrawing()) {
+                canvas.EndPenStroke(event.ptouch.x, event.ptouch.y,
+                                    event.ptouch.timestamp, pen_pressure);
+                SDL_CaptureMouse(false);
+              } else if (pen_on_ui) {
+                ui.SendSyntheticMouse(event.ptouch.x, event.ptouch.y,
+                                      SDL_EVENT_MOUSE_BUTTON_UP);
+                pen_on_ui = false;
+              }
+              break;
+            case SDL_EVENT_FINGER_DOWN:
+              ui.SetPointerTheme(false);
+              break;
+            case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+              ui.ProcessEvent(event);  // resets hover state
+              break;
+            default:
+              break;
           }
         }
-        finished_strokes.push_back(active_stroke.CopyToStroke());
-        active_input = ActiveInput::kNone;
-        finish_requested = false;
-      } else if (active_stroke.NeedsUpdate()) {
-        const absl::Status status = active_stroke.UpdateShape(now_time);
-        if (!status.ok()) {
-          SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                       "UpdateShape failed: %s", status.ToString().c_str());
+
+        const auto t_canvas0 = Clock::now();
+        canvas.Update(SDL_GetTicksNS());
+        const auto t_update0 = Clock::now();
+        workbench.Update();
+        const auto t_update1 = Clock::now();
+        const Recti stage = workbench.stage_rect_px();
+        canvas.SetStageRect(stage);
+
+        int width = 0;
+        int height = 0;
+        SDL_GetWindowSizeInPixels(glc.window, &width, &height);
+        gl.Viewport(0, 0, width, height);
+        gl.ClearColor(kPaperR, kPaperG, kPaperB, 1.0f);
+        gl.Clear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+
+        bool draw_ok = true;
+        if (stage.w > 0 && stage.h > 0) {
+          gl.Viewport(stage.x, height - stage.y - stage.h, stage.w, stage.h);
+          draw_ok = canvas.Draw(CanvasToNdc(stage.w, stage.h));
         }
+        const auto t_canvas1 = Clock::now();
+        workbench.Render();
+        const auto t_render1 = Clock::now();
+
+        if (options.perf_log) {
+          ++perf_frames;
+          sum_canvas += ms_since(t_canvas0, t_canvas1);
+          max_canvas = std::max(max_canvas, ms_since(t_canvas0, t_canvas1));
+          sum_update += ms_since(t_update0, t_update1);
+          max_update = std::max(max_update, ms_since(t_update0, t_update1));
+          sum_render += ms_since(t_canvas1, t_render1);
+          max_render = std::max(max_render, ms_since(t_canvas1, t_render1));
+          if (perf_frames >= kPerfEveryFrames) {
+            const std::uint64_t lua = plugins.lua_calls();
+            const double lua_ms = plugins.lua_time_ms();
+            const std::uint64_t presenter_runs = workbench.presenter_runs();
+            const std::uint64_t measures = workbench.measures();
+            const std::uint64_t docs = workbench.documents_loaded();
+            SDL_Log(
+                "perf: frames=%d update=%.2fms(max %.2f) render=%.2fms(max "
+                "%.2f) canvas=%.2fms(max %.2f) | lua_calls=+%llu(total %llu, "
+                "+%.3fms) presenter_runs=+%llu measures=+%llu "
+                "documents_loaded=+%llu(total %llu) stage=%dx%d",
+                perf_frames, sum_update / perf_frames, max_update,
+                sum_render / perf_frames, max_render, sum_canvas / perf_frames,
+                max_canvas,
+                static_cast<unsigned long long>(lua - last_lua_calls),
+                static_cast<unsigned long long>(lua), lua_ms - last_lua_ms,
+                static_cast<unsigned long long>(presenter_runs -
+                                                last_presenter_runs),
+                static_cast<unsigned long long>(measures - last_measures),
+                static_cast<unsigned long long>(docs - last_docs_loaded),
+                static_cast<unsigned long long>(docs), stage.w, stage.h);
+            perf_frames = 0;
+            sum_canvas = max_canvas = 0.0;
+            sum_update = max_update = 0.0;
+            sum_render = max_render = 0.0;
+            last_lua_calls = lua;
+            last_lua_ms = lua_ms;
+            last_presenter_runs = presenter_runs;
+            last_measures = measures;
+            last_docs_loaded = docs;
+          }
+        }
+
+        if (!draw_ok) running = false;
+        SDL_GL_SwapWindow(glc.window);
       }
     }
-
-    int width = 0;
-    int height = 0;
-    SDL_GetWindowSizeInPixels(glc.window, &width, &height);
-    gl.Viewport(0, 0, width, height);
-    gl.ClearColor(kPaperR, kPaperG, kPaperB, 1.0f);
-    gl.Clear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-
-    // Stroke inputs are already in canvas pixel coordinates, so
-    // stroke -> canvas is the identity; canvas -> NDC depends on the viewport.
-    const ink::AffineTransform canvas_to_ndc = CanvasToNdc(width, height);
-    bool draw_ok = true;
-    for (const ink::Stroke& stroke : finished_strokes) {
-      const absl::Status status = renderer->Draw(stroke, ink::AffineTransform::Identity(), canvas_to_ndc);
-      if (!status.ok()) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "Draw(finished stroke) failed: %s",
-                     status.ToString().c_str());
-        draw_ok = false;
-        break;
-      }
-    }
-    if (draw_ok && active_input != ActiveInput::kNone) {
-      const absl::Status status = renderer->Draw(
-          active_stroke, ink::AffineTransform::Identity(), canvas_to_ndc);
-      if (!status.ok()) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "Draw(active stroke) failed: %s",
-                     status.ToString().c_str());
-        draw_ok = false;
-      }
-    }
-
-    GLenum error = gl.GetError();
-    if (error != GL_NO_ERROR) {
-      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "OpenGL error: 0x%04X",
-                   error);
-    }
-
-    if (!draw_ok) {
-      running = false;
-    }
-    SDL_GL_SwapWindow(glc.window);
   }
 
-  SDL_Log("Exiting cleanly.");
   renderer->Destroy();
   SDL_GL_DestroyContext(glc.context);
   SDL_DestroyWindow(glc.window);
   SDL_Quit();
-  return 0;
+  return exit_code;
 }
