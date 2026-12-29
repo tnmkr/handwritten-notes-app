@@ -114,20 +114,15 @@ bool SdlFileInterface::ReadTextFile(const std::string& path,
     io = SDL_IOFromFile(path.c_str(), "rb");
   }
   if (io == nullptr) return false;
-  const Sint64 size = SDL_GetIOSize(io);
-  if (size < 0) {
-    SDL_CloseIO(io);
-    return false;
-  }
-  out.resize(static_cast<size_t>(size));
-  size_t total = 0;
-  while (total < out.size()) {
-    const size_t got =
-        SDL_ReadIO(io, out.data() + total, out.size() - total);
+  // Read until EOF rather than trusting SDL_GetIOSize: APK asset streams may
+  // not report a length even though sequential reads work.
+  out.clear();
+  char buffer[4096];
+  for (;;) {
+    const size_t got = SDL_ReadIO(io, buffer, sizeof(buffer));
     if (got == 0) break;
-    total += got;
+    out.append(buffer, got);
   }
   SDL_CloseIO(io);
-  out.resize(total);
-  return total == static_cast<size_t>(size);
+  return true;
 }

@@ -293,6 +293,9 @@ int main(int argc, char* argv[]) {
               ui.ProcessEvent(event);  // RmlSDL updates the dp ratio
               workbench.OnViewportChanged();
               break;
+            case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
+              workbench.OnViewportChanged();
+              break;
             case SDL_EVENT_SYSTEM_THEME_CHANGED:
               ui.SetDarkTheme(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK);
               workbench.MarkDirty();

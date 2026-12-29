@@ -388,7 +388,33 @@ struct Workbench::Impl {
     applied_header_title_.clear();
   }
 
+  void RefreshPlatformSafeArea() {
+    if (insets_overridden_) return;
+    const int full_w = std::max(1, ui_.render_width());
+    const int full_h = std::max(1, ui_.render_height());
+    SDL_Rect safe{};
+    int left = 0, top = 0, right = 0, bottom = 0;
+    if (SDL_GetWindowSafeArea(ui_.window(), &safe) && safe.w > 0 &&
+        safe.h > 0 &&
+        !(safe.x == 0 && safe.y == 0 && safe.w == full_w && safe.h == full_h)) {
+      // SDL reports the safe rect in window pixel coordinates; the workbench
+      // consumes insets in dp.
+      const float ratio = ui_.dp_scale();
+      left = static_cast<int>(std::lround(std::max(0, safe.x) / ratio));
+      top = static_cast<int>(std::lround(std::max(0, safe.y) / ratio));
+      right = static_cast<int>(
+          std::lround(std::max(0, full_w - (safe.x + safe.w)) / ratio));
+      bottom = static_cast<int>(
+          std::lround(std::max(0, full_h - (safe.y + safe.h)) / ratio));
+    }
+    safe_left_dp_ = left;
+    safe_right_dp_ = right;
+    safe_top_dp_ = top;
+    safe_bottom_dp_ = bottom;
+  }
+
   void UpdateEnvironmentAndHeader() {
+    RefreshPlatformSafeArea();
     usable_dp_ = ComputeUsableDp();
     ApplyRootProperties();
     EnsureHeaderDoc();
@@ -1823,6 +1849,7 @@ struct Workbench::Impl {
   int safe_bottom_dp_ = 0;
   int safe_left_dp_ = 0;
   int keyboard_inset_dp_ = 0;
+  bool insets_overridden_ = false;
   int applied_env_[5] = {-1, -1, -1, -1, -1};
   DpRect usable_dp_{};
   DpRect stage_dp_{};
@@ -1925,6 +1952,7 @@ void Workbench::ResetPanelIntent(const std::string& panel_id) {
 bool Workbench::HandleBack() { return impl_->HandleBack(); }
 
 void Workbench::SetSafeInsetsDp(int top, int right, int bottom, int left) {
+  impl_->insets_overridden_ = true;
   impl_->safe_top_dp_ = std::max(0, top);
   impl_->safe_right_dp_ = std::max(0, right);
   impl_->safe_bottom_dp_ = std::max(0, bottom);
