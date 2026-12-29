@@ -345,6 +345,14 @@ body.chrome-menu {
   text-overflow: ellipsis;
 }
 
+.menu-item span {
+  flex-grow: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .menu-item:hover {
   background-color: var(--surface-variant-hover);
 }

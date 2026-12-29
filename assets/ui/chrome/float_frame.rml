@@ -8,7 +8,7 @@
     <div class="float-grabber"></div>
     <span class="float-title" id="title">Panel</span>
     <button class="chrome-btn" id="dock-button">Dock</button>
-    <button class="chrome-btn" id="menu-button">⋯</button>
+    <button class="chrome-btn" id="menu-button">...</button>
   </div>
   <div class="resize-grip" id="resize-grip">
     <div class="grip-bar"></div>

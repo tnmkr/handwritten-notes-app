@@ -7,7 +7,7 @@
   <div class="dock-strip" id="dock-strip">
     <div class="dock-grabber"></div>
     <span class="dock-title" id="title">Panel</span>
-    <button class="chrome-btn" id="menu-button">⋯</button>
+    <button class="chrome-btn" id="menu-button">...</button>
   </div>
   <div class="dock-resize-grip" id="resize-grip">
     <div class="grip-bar"></div>

@@ -13,8 +13,8 @@
 
     <div class="pen-group size">
       <span class="size-label kit-optional">Size</span>
-      <input class="size-slider" type="range" min="2" max="48" step="1" data-value="size"/>
-      <span class="size-value">{{ size }}</span>
+      <input class="size-slider" type="range" min="2" max="48" step="1" data-value="size_px"/>
+      <span class="size-value">{{ size_px }}</span>
     </div>
 
     <div class="pen-group swatches">

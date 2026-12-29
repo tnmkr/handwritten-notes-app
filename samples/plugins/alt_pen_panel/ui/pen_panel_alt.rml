@@ -22,8 +22,8 @@
       <button class="alt-tip" data-class-selected="tip == 2" data-event-click="select_tip(2)">Hi-Lite</button>
     </div>
     <div class="alt-size">
-      <input class="alt-slider" type="range" min="2" max="48" step="1" data-value="size"/>
-      <span class="alt-size-readout">{{ size }}px</span>
+      <input class="alt-slider" type="range" min="2" max="48" step="1" data-value="size_px"/>
+      <span class="alt-size-readout">{{ size_px }}px</span>
     </div>
   </div>
 </body>

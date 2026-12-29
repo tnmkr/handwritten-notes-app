@@ -88,12 +88,18 @@ bool IsButtonElement(const Rml::Element* element) {
 
 }  // namespace
 
+// Self-owned event listener: RmlUi calls OnDetach() when the element (or its
+// document) is destroyed, at which point the listener deletes itself. This
+// keeps listener lifetime >= element lifetime even though documents are
+// unloaded deferred by RmlUi, and avoids RmlUi calling through an expired
+// observer pointer from EventDispatcher's destructor.
 struct CallbackListener final : Rml::EventListener {
   explicit CallbackListener(std::function<void(Rml::Event&)> callback)
       : callback(std::move(callback)) {}
   void ProcessEvent(Rml::Event& event) override {
     if (callback) callback(event);
   }
+  void OnDetach(Rml::Element* /*element*/) override { delete this; }
   std::function<void(Rml::Event&)> callback;
 };
 
@@ -143,7 +149,6 @@ struct Workbench::Impl {
     bool has_applied_chip_rect = false;
     Recti applied_chip_rect;
 
-    std::vector<std::unique_ptr<CallbackListener>> listeners;
   };
 
   struct DragState {
@@ -172,11 +177,12 @@ struct Workbench::Impl {
       : wb_(workbench), ui_(ui_host), pen_(pen_service) {}
 
   ~Impl() {
+    // Documents are owned by the RmlUi context and torn down with UiHost
+    // right after us; don't Close() focused docs here (RmlUi's UnloadDocument
+    // refocuses the previous document from its history, which may be empty at
+    // shutdown). Listener observer pointers are nulled automatically when our
+    // callback objects are destroyed.
     ui_.SetPointerHook({});
-    UnmountAll();
-    CloseDoc(header_doc_);
-    CloseDoc(menu_doc_);
-    CloseSheetChrome();
   }
 
   // --- small utilities ------------------------------------------------------
@@ -319,20 +325,15 @@ struct Workbench::Impl {
   template <typename Fn>
   void AddHostListener(Rml::Element* element, const char* event, Fn&& fn) {
     if (element == nullptr) return;
-    auto listener =
-        std::make_unique<CallbackListener>(std::function<void(Rml::Event&)>(std::forward<Fn>(fn)));
-    element->AddEventListener(event, listener.get());
-    host_listeners_.push_back(std::move(listener));
+    auto* listener = new CallbackListener(
+        std::function<void(Rml::Event&)>(std::forward<Fn>(fn)));
+    element->AddEventListener(event, listener);
   }
 
   template <typename Fn>
-  void AddPanelListener(MountedPanel& mp, Rml::Element* element,
+  void AddPanelListener(MountedPanel& /*mp*/, Rml::Element* element,
                         const char* event, Fn&& fn) {
-    if (element == nullptr) return;
-    auto listener =
-        std::make_unique<CallbackListener>(std::function<void(Rml::Event&)>(std::forward<Fn>(fn)));
-    element->AddEventListener(event, listener.get());
-    mp.listeners.push_back(std::move(listener));
+    AddHostListener(element, event, std::forward<Fn>(fn));
   }
 
   // --- environment / header -------------------------------------------------
@@ -379,7 +380,9 @@ struct Workbench::Impl {
       AddHostListener(menu, "click",
                       [this](Rml::Event& e) { OpenCommandsMenu(e); });
     }
-    header_doc_->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+    // Focus the header once so RmlUi's document focus history always has a
+    // background document to restore when a focused overlay is closed.
+    header_doc_->Show(Rml::ModalFlag::None, Rml::FocusFlag::Document);
     header_visible_ = true;
     has_applied_header_rect_ = false;
     applied_header_title_.clear();
@@ -421,7 +424,7 @@ struct Workbench::Impl {
       applied_header_title_ = title;
     }
     if (!header_visible_) {
-      header_doc_->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+      header_doc_->Show(Rml::ModalFlag::None, Rml::FocusFlag::Document);
       header_visible_ = true;
     }
   }
@@ -564,6 +567,7 @@ struct Workbench::Impl {
 
   void LoadLayout(bool reset) {
     UnmountAll();
+    CloseMenu();
     CloseDoc(menu_doc_);
     menu_open_ = false;
     menu_actions_.clear();
@@ -1198,7 +1202,9 @@ struct Workbench::Impl {
     for (const MenuEntry& entry : entries) {
       Rml::ElementPtr button = menu_doc_->CreateElement("button");
       button->SetClass("menu-item", true);
-      button->SetInnerRML(EscapeRml(entry.label));
+      // RmlUi flex containers only lay out element children, not bare text
+      // nodes, so the label lives in a span.
+      button->SetInnerRML("<span>" + EscapeRml(entry.label) + "</span>");
       Rml::Element* raw = menu_items_el_->AppendChild(std::move(button));
       menu_actions_[raw] = entry.action;
     }
@@ -1313,16 +1319,11 @@ struct Workbench::Impl {
     has_sheet_card_rect_ = false;
     sheet_card_rect_ = {};
     applied_sheet_title_.clear();
-    sheet_listeners_.clear();
   }
 
   template <typename Fn>
   void AddSheetListener(Rml::Element* element, const char* event, Fn&& fn) {
-    if (element == nullptr) return;
-    auto listener = std::make_unique<CallbackListener>(
-        std::function<void(Rml::Event&)>(std::forward<Fn>(fn)));
-    element->AddEventListener(event, listener.get());
-    sheet_listeners_.push_back(std::move(listener));
+    AddHostListener(element, event, std::forward<Fn>(fn));
   }
 
   bool EnsureSheetChrome() {
@@ -1641,11 +1642,13 @@ struct Workbench::Impl {
           stage.x = d.start_stage.x + delta;
           stage.w = d.start_stage.w - delta;
         } else {
+          // Right dock: the inner (resizable) edge is the left edge, so moving
+          // the pointer right shrinks the dock and moves the edge with it.
           const int min_w = std::max(d.hints.min_width_dp, 1);
           const int max_w =
               d.start_frame.w + std::max(0, d.start_stage.w - kMainMinWDp);
           const int new_w = std::clamp(
-              d.start_frame.w + dx, min_w, std::max(min_w, max_w));
+              d.start_frame.w - dx, min_w, std::max(min_w, max_w));
           frame.w = new_w;
           const int delta = new_w - d.start_frame.w;
           frame.x = d.start_frame.x - delta;
@@ -1846,9 +1849,6 @@ struct Workbench::Impl {
   bool has_sheet_card_rect_ = false;
   Recti sheet_card_rect_{};
   std::string applied_sheet_title_;
-
-  std::vector<std::unique_ptr<CallbackListener>> host_listeners_;
-  std::vector<std::unique_ptr<CallbackListener>> sheet_listeners_;
 
   std::optional<DragState> drag_;
 };

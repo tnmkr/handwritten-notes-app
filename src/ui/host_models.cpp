@@ -15,15 +15,15 @@ void BindPenModel(Rml::Context& context, PenService& pen) {
   // the next Context::Update(). Works for every document and plugin.
   pen.Subscribe([model](const PenService::State& before,
                         const PenService::State& after) mutable {
-    if (before.size != after.size) model.DirtyVariable("size");
+    if (before.size != after.size) model.DirtyVariable("size_px");
     if (before.color_index != after.color_index) model.DirtyVariable("color_index");
     if (before.tip != after.tip) model.DirtyVariable("tip");
   });
 
-  // Getters project the service; setters (used by data-value="size") call the
+  // Getters project the service; setters (used by data-value="size_px") call the
   // service, which rebuilds the Ink brush in C++.
   ctor.BindFunc(
-      "size",
+      "size_px",
       [&pen](Rml::Variant& out) { out = pen.state().size; },
       [&pen](const Rml::Variant& in) { pen.SetSize(in.Get<int>()); });
   ctor.BindFunc(
