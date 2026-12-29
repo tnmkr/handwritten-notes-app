@@ -496,21 +496,23 @@ input { margin: 0; }
 /* Workbench-applied box classes on the panel document body */
 body.box-xs .kit-optional { display: none; }
 
-/* Range slider skin (RmlUi builds these child elements internally) */
+/* Range slider skin (RmlUi builds these child elements internally).
+   RmlUi anchors the track and bar boxes at the top of the input, so the
+   margins center a 6dp track and 22dp thumb inside the 32dp-tall input. */
 input[type="range"] slidertrack {
-  height: 4dp; background-color: var(--border-subtle);
-  border-width: 0; border-radius: 4dp;
+  height: 6dp; margin-top: 13dp;
+  background-color: var(--border-subtle); border-width: 0; border-radius: 3dp;
 }
 input[type="range"] sliderprogress {
-  height: 4dp; background-color: var(--accent); border-radius: 4dp;
+  height: 6dp; background-color: var(--accent); border-radius: 3dp;
 }
 input[type="range"] sliderbar {
-  width: 18dp; height: 18dp; margin-top: -7dp;
+  width: 22dp; height: 22dp; margin-top: 5dp;
   background-color: var(--surface); border: 2dp var(--accent);
-  border-radius: 10dp;
+  border-radius: 11dp;
 }
 input[type="range"] sliderarrowdec,
-input[type="range"] sliderarrowinc { width: 0; }
+input[type="range"] sliderarrowinc { width: 0; height: 0; margin: 0; }
 ```
 
 Chrome styles live in `assets/ui/chrome/chrome.rcss` (host-owned), also using
@@ -1937,8 +1939,12 @@ Deviations from the plan text above, all forced by RmlUi 6.3 or the toolchain:
 3. **Chrome labels are ASCII** (`...`, `&lt;`, `Dock`, `Close`) because the
    LatoLatin sample subset has no `⋯`/`‹` glyphs; menu item labels are wrapped
    in `<span>` because RmlUi flex containers do not lay out bare text nodes.
-4. **Menu labels and imagery** use ASCII punctuation as above; icons remain
-   descriptor metadata only in M1.
+   The kit range-slider skin centers its track/progress (6dp, `margin-top: 13dp`)
+   and thumb (22dp, `margin-top: 5dp`) inside the 32dp input; the plan's
+   original 4dp/18dp values with `margin-top: -7dp` rendered the slider above
+   the row centre and were too small to drag on touch.
+4. **Menu imagery** uses ASCII punctuation; icons remain descriptor metadata
+   only in M1.
 5. **Sheets and menus are structurally modal** (full-window scrim in the top
    z-layer) instead of `Show(ModalFlag::Modal)`: RmlUi 6.3 only lets a modal
    document interact with documents marked `SetFocusableFromModal`, which is
@@ -1963,9 +1969,18 @@ Deviations from the plan text above, all forced by RmlUi 6.3 or the toolchain:
     `SdlFileInterface` passes relative asset paths straight to
     `SDL_IOFromFile` (APK asset fallback) and `ReadTextFile` reads until EOF
     instead of relying on `SDL_GetIOSize`. `notes_tests` is desktop-only
-    (`if(NOT ANDROID)`). The APK was not exercised on a physical device in this
-    environment (no device/emulator run); GLES 3.2 context creation, stylus
-    pressure and rotation/split-screen on-device checks remain to be done.
+    (`if(NOT ANDROID)`). Verified on a Samsung Galaxy Tab S9 FE+ (SM-X610,
+    Android 16, Mali-G68, 1600×2560 @ 340dpi, GLES 3.2): bundled core plugin
+    loads from APK assets, SDL safe-area insets are applied (status/nav
+    gesture/cutout margins), touch controls (tips, swatches, slider) and
+    touch drawing work, panel menu → Float / Dock right works, FreeType text
+    renders, force-stop/restart restores `layout.json` from app storage,
+    rotation portrait↔landscape re-lays out the float without reload or
+    crash, a narrow `wm size 900x2560` override collapses the right dock to a
+    chip whose sheet opens/edits/closes by scrim and restores the right dock
+    when the width returns, and the header command menu executes the Lua
+    `pen.reset` command on-device. Physical S Pen pressure/hover was not
+    exercised via adb.
 11. **Platform safe area**: the workbench queries `SDL_GetWindowSafeArea` on
     viewport changes and handles `SDL_EVENT_WINDOW_SAFE_AREA_CHANGED`; full-window
     results are treated as zero insets. `SetSafeInsetsDp` overrides platform

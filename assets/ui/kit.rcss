@@ -63,28 +63,32 @@ body.box-xs .kit-optional {
   display: none;
 }
 
-/* Range slider skin (RmlUi builds these child elements internally). */
+/* Range slider skin (RmlUi builds these child elements internally).
+   RmlUi anchors the track and bar boxes at the top of the input, so the
+   margins below center a 6dp track and 22dp thumb inside the 32dp-tall input
+   and make the touch target comfortably larger. */
 input[type="range"] slidertrack {
-  height: 4dp;
+  height: 6dp;
+  margin-top: 13dp;
   background-color: var(--border-subtle);
   border-width: 0;
-  border-radius: 4dp;
+  border-radius: 3dp;
 }
 
 input[type="range"] sliderprogress {
-  height: 4dp;
+  height: 6dp;
   background-color: var(--accent);
   border-width: 0;
-  border-radius: 4dp;
+  border-radius: 3dp;
 }
 
 input[type="range"] sliderbar {
-  width: 18dp;
-  height: 18dp;
-  margin-top: -7dp;
+  width: 22dp;
+  height: 22dp;
+  margin-top: 5dp;
   background-color: var(--surface);
   border: 2dp var(--accent);
-  border-radius: 10dp;
+  border-radius: 11dp;
 }
 
 input[type="range"] sliderarrowdec,
