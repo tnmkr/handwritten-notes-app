@@ -1,7 +1,9 @@
 # UI Platform + Pen-panel Vertical Slice — Implementation Plan
 
 Status: **replaces all earlier drafts** (Dec 29 2026).
-Nothing described here has been implemented in the repo yet.
+**Implemented** (M1, Dec 29 2026) — see "Implementation status & deviations"
+at the end of this document for the few places where the implementation had
+to differ from this plan (notably the RmlUi `pen` model variable `size_px`).
 
 The previous drafts made the core panel a C++ unit, then a fixed shell with slots
 that plugins had to match to screen breakpoints. Both are dropped. This plan
@@ -308,7 +310,7 @@ M1 model `pen`:
 
 | Variable | Type | Access | Notes |
 |---|---|---|---|
-| `size` | int | read/write | 2..48, writes rebuild the brush |
+| `size_px` | int | read/write | 2..48, writes rebuild the brush. Named `size_px` because RmlUi reserves `size` as a data variable (used by `data-for` loops). |
 | `color_index` | int | read/write | index into the 8-color palette |
 | `tip` | int | read/write | 0 Pen, 1 Marker, 2 Highlighter |
 
@@ -707,20 +709,22 @@ void BindPenModel(Rml::Context& context, PenService& pen);
 void BindPenModel(Rml::Context& context, PenService& pen) {
   Rml::DataModelConstructor ctor = context.CreateDataModel("pen");
   if (!ctor) return;
-  const Rml::DataModelHandle model = ctor.GetModelHandle();
+  Rml::DataModelHandle model = ctor.GetModelHandle();
 
   // Service change -> dirty only changed variables -> bound views refresh in
   // the next Context::Update(). Works for every document and plugin.
+  // (mutable: DirtyVariable is non-const; RmlUi reserves the name "size", so
+  // the model variable is "size_px".)
   pen.Subscribe([model](const PenService::State& before,
-                        const PenService::State& after) {
-    if (before.size != after.size) model.DirtyVariable("size");
+                        const PenService::State& after) mutable {
+    if (before.size != after.size) model.DirtyVariable("size_px");
     if (before.color_index != after.color_index) model.DirtyVariable("color_index");
     if (before.tip != after.tip) model.DirtyVariable("tip");
   });
 
-  // Getters project the service; setters (used by data-value="size") call the
+  // Getters project the service; setters (used by data-value="size_px") call the
   // service, which rebuilds the Ink brush in C++.
-  ctor.BindFunc("size",
+  ctor.BindFunc("size_px",
       [&pen](Rml::Variant& out) { out = pen.state().size; },
       [&pen](const Rml::Variant& in) { pen.SetSize(in.Get<int>()); });
   ctor.BindFunc("color_index",
@@ -1252,8 +1256,8 @@ host.commands.register {
 
     <div class="pen-group size">
       <span class="size-label kit-optional">Size</span>
-      <input class="size-slider" type="range" min="2" max="48" step="1" data-value="size"/>
-      <span class="size-value">{{ size }}</span>
+      <input class="size-slider" type="range" min="2" max="48" step="1" data-value="size_px"/>
+      <span class="size-value">{{ size_px }}</span>
     </div>
 
     <div class="pen-group swatches">
@@ -1376,7 +1380,7 @@ ui/pen_panel_alt.rcss
   "ui_api": 1,
   "entry": "lua/init.lua",
   "provides": ["panel:pen.panel"],
-  "permissions": ["ui.register", "pen"]
+  "permissions": ["ui.register", "commands.register", "pen"]
 }
 ```
 
@@ -1590,6 +1594,14 @@ Notes / risks:
   `CMAKE_DISABLE_FIND_PACKAGE_Freetype` + alias target combination makes RmlUi
   use the fetched target (RmlUi only checks `TARGET Freetype::Freetype`).
 - On Android, `libmain.so` grows by RmlUi + FreeType + Lua; acceptable for M1.
+- Compiling Lua as C++ requires `SOL_USING_CXX_LUA=1` on the `sol2` interface
+  target (otherwise sol2 wraps the Lua headers in `extern "C"` and links fail).
+- sol2 3.3.0's bundled `optional<T&>::emplace()` does not compile under clang
+  22; the fetched copy is patched at configure time (`optional_implementation.hpp`).
+- FreeType's Windows version resource (`ftver.rc`) is filtered out of the
+  `freetype` target; it is a DLL resource and its `rc.exe` step can stall.
+- `notes_tests` also covers `layout_store` (JSON round-trip, validation,
+  clamping, atomic-ish file save).
 
 ### WP2 — PenService + model binding
 
@@ -1895,3 +1907,71 @@ SDL_GL_SwapWindow(glc.window);
 6. **Themes**: theme plugins overriding token files; user theme selection UI.
 7. **Layouts**: multi-panel docks (tabs), per-screen workspaces, drag-to-dock
    gestures (edge snap previews), import/export of layouts.
+
+---
+
+## 13. Implementation status & deviations (M1)
+
+Implemented across WP0–WP8; unit tests (`notes_tests`, 32 checks across
+PenService, Presenter and layout store) pass. Desktop verification via
+automated input and `--perf-log` covered: bottom/right docks with live resize,
+floating with header drag + corner resize + persistence, dock↔float switching
+and "Dock" returning to the last dock edge, reset, chip collapse on narrow
+windows, sheet open/close (Close button, scrim, Esc), automatic dock restore
+when widening, pen slider/swatches/tips (native, `lua_calls +0`), canvas
+drawing with stage-relative coordinates, `C` clear, Esc back/quit, header
+commands (`Reset pen`), replacement provider via `--plugin` + `--provider`
+keeping the user's placement, and broken/over-budget plugins being disabled
+with the core panel intact.
+
+Deviations from the plan text above, all forced by RmlUi 6.3 or the toolchain:
+
+1. **Model variable `size` → `size_px`.** RmlUi reserves `size` (along with
+   `it`, `it_index`, `ev`, `true`, `false`, `literal`) and refuses to bind it;
+   `{{ size }}` stayed literal and `data-value="size"` did nothing. The RmlUi
+   `pen` model therefore binds `size_px`; `PenService`, `host.pen.get()`'s
+   `size` field and the Lua API are unchanged.
+2. **Sample plugin manifest needs `commands.register`.** §8's Lua registers
+   `ink.cycle_tip`, so its manifest permissions are `ui.register`,
+   `commands.register`, `pen`.
+3. **Chrome labels are ASCII** (`...`, `&lt;`, `Dock`, `Close`) because the
+   LatoLatin sample subset has no `⋯`/`‹` glyphs; menu item labels are wrapped
+   in `<span>` because RmlUi flex containers do not lay out bare text nodes.
+4. **Menu labels and imagery** use ASCII punctuation as above; icons remain
+   descriptor metadata only in M1.
+5. **Sheets and menus are structurally modal** (full-window scrim in the top
+   z-layer) instead of `Show(ModalFlag::Modal)`: RmlUi 6.3 only lets a modal
+   document interact with documents marked `SetFocusableFromModal`, which is
+   protected. The sheet chrome doc sits at z-index 50, the panel doc at 51, the
+   menu at 60; the scrim consumes all pointer input outside the panel.
+6. **Event listeners are self-owned** (`CallbackListener::OnDetach` deletes
+   itself). RmlUi's `EventDispatcher` calls `listener->OnDetach()` through an
+   `ObserverPtr` without null-checking when a document is released, so an
+   application-owned listener destroyed first crashes when a closed doc is
+   finally released. The header doc is also focused once so RmlUi's document
+   focus history never becomes empty when a focused overlay closes.
+7. **`documents_loaded` counts plugin panel documents only** (host chrome docs
+   are excluded); this matches the resize invariant (no panel doc reloads on
+   resize/rotation while the provider is unchanged).
+8. **`presenter_runs`** counts every `Present()` call, including the second
+   pass after measurements or cache resolution.
+9. **Top-level layout**: the workbench owns a host header row (44dp:
+   screen title, hidden back button, header menu with registered commands).
+   Panel menus and the command menu reuse one host `menu.rml` popup.
+10. **Android**: `gradlew.bat assembleDebug` builds `app-debug.apk` and the APK
+    contains `assets/ui`, `assets/core` and `assets/fonts`. On Android,
+    `SdlFileInterface` passes relative asset paths straight to
+    `SDL_IOFromFile` (APK asset fallback) and `ReadTextFile` reads until EOF
+    instead of relying on `SDL_GetIOSize`. `notes_tests` is desktop-only
+    (`if(NOT ANDROID)`). The APK was not exercised on a physical device in this
+    environment (no device/emulator run); GLES 3.2 context creation, stylus
+    pressure and rotation/split-screen on-device checks remain to be done.
+11. **Platform safe area**: the workbench queries `SDL_GetWindowSafeArea` on
+    viewport changes and handles `SDL_EVENT_WINDOW_SAFE_AREA_CHANGED`; full-window
+    results are treated as zero insets. `SetSafeInsetsDp` overrides platform
+    detection (useful for tests). `--keyboard-inset` is published on the root
+    element and shrinks the usable area; M1 has no text input to drive it.
+12. **Header commands and host chrome**: the host header's `...` button lists
+    registered commands (`Reset pen`, plus the sample plugin's `Cycle tip`);
+    `Escape` closes menu, then sheet, then quits; `C` clears the canvas only
+    when RmlUi did not consume the key.

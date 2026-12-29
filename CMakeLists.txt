@@ -182,26 +182,28 @@ if(NOT ANDROID AND (MSVC OR
     "$<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>")
 endif()
 
-# --- Unit tests (no window/GL needed) ---------------------------------------
-enable_testing()
-add_executable(notes_tests
-  tests/test_pen_service.cpp
-  tests/test_presenter.cpp
-  tests/test_layout_store.cpp
-  src/app/pen_service.cpp
-  src/ui/presenter.cpp
-  src/ui/layout_store.cpp
-)
-target_include_directories(notes_tests PRIVATE src)
-target_link_libraries(notes_tests PRIVATE
-  ${NOTES_SDL_TARGET}
-  ink::brush
-  nlohmann_json::nlohmann_json
-)
-if(NOT ANDROID AND (MSVC OR
-    (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
-     CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")))
-  target_compile_options(notes_tests PRIVATE
-    "$<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>")
+# --- Unit tests (no window/GL needed; desktop only) -------------------------
+if(NOT ANDROID)
+  enable_testing()
+  add_executable(notes_tests
+    tests/test_pen_service.cpp
+    tests/test_presenter.cpp
+    tests/test_layout_store.cpp
+    src/app/pen_service.cpp
+    src/ui/presenter.cpp
+    src/ui/layout_store.cpp
+  )
+  target_include_directories(notes_tests PRIVATE src)
+  target_link_libraries(notes_tests PRIVATE
+    ${NOTES_SDL_TARGET}
+    ink::brush
+    nlohmann_json::nlohmann_json
+  )
+  if(MSVC OR
+      (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
+       CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"))
+    target_compile_options(notes_tests PRIVATE
+      "$<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>")
+  endif()
+  add_test(NAME notes_tests COMMAND notes_tests)
 endif()
-add_test(NAME notes_tests COMMAND notes_tests)

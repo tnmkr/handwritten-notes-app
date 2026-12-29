@@ -392,11 +392,20 @@ struct Workbench::Impl {
     if (insets_overridden_) return;
     const int full_w = std::max(1, ui_.render_width());
     const int full_h = std::max(1, ui_.render_height());
+    int window_w = 0;
+    int window_h = 0;
+    SDL_GetWindowSize(ui_.window(), &window_w, &window_h);
     SDL_Rect safe{};
     int left = 0, top = 0, right = 0, bottom = 0;
-    if (SDL_GetWindowSafeArea(ui_.window(), &safe) && safe.w > 0 &&
-        safe.h > 0 &&
-        !(safe.x == 0 && safe.y == 0 && safe.w == full_w && safe.h == full_h)) {
+    const bool has_safe_area = SDL_GetWindowSafeArea(ui_.window(), &safe);
+    // SDL returns the full window rect when no platform safe area applies.
+    // Compare against both pixel and logical window sizes so high-density
+    // platforms that report logical units do not produce bogus insets.
+    const bool full_rect =
+        safe.w > 0 && safe.h > 0 && safe.x == 0 && safe.y == 0 &&
+        ((safe.w == full_w && safe.h == full_h) ||
+         (safe.w == window_w && safe.h == window_h));
+    if (has_safe_area && safe.w > 0 && safe.h > 0 && !full_rect) {
       // SDL reports the safe rect in window pixel coordinates; the workbench
       // consumes insets in dp.
       const float ratio = ui_.dp_scale();
