@@ -18,6 +18,9 @@ void BindPenModel(Rml::Context& context, PenService& pen) {
     if (before.size != after.size) model.DirtyVariable("size_px");
     if (before.color_index != after.color_index) model.DirtyVariable("color_index");
     if (before.tip != after.tip) model.DirtyVariable("tip");
+    if (before.pressure_enabled != after.pressure_enabled) {
+      model.DirtyVariable("pressure_enabled");
+    }
   });
 
   // Getters project the service; setters (used by data-value="size_px") call the
@@ -36,6 +39,12 @@ void BindPenModel(Rml::Context& context, PenService& pen) {
       [&pen](const Rml::Variant& in) {
         pen.SetTip(static_cast<PenTip>(in.Get<int>()));
       });
+  ctor.BindFunc(
+      "pressure_enabled",
+      [&pen](Rml::Variant& out) { out = pen.state().pressure_enabled; },
+      [&pen](const Rml::Variant& in) {
+        pen.SetPressureEnabled(in.Get<bool>());
+      });
 
   // Standard controllers usable by any document with data-model="pen".
   ctor.BindEventCallback(
@@ -47,5 +56,10 @@ void BindPenModel(Rml::Context& context, PenService& pen) {
       "select_color",
       [&pen](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
         if (!args.empty()) pen.SetColorIndex(args[0].Get<int>());
+      });
+  ctor.BindEventCallback(
+      "toggle_pressure",
+      [&pen](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+        pen.SetPressureEnabled(!pen.state().pressure_enabled);
       });
 }

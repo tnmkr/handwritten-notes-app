@@ -20,6 +20,7 @@
       <button class="alt-tip" data-class-selected="tip == 0" data-event-click="select_tip(0)">Pen</button>
       <button class="alt-tip" data-class-selected="tip == 1" data-event-click="select_tip(1)">Marker</button>
       <button class="alt-tip" data-class-selected="tip == 2" data-event-click="select_tip(2)">Hi-Lite</button>
+      <button class="alt-tip alt-pressure" data-class-selected="pressure_enabled" data-event-click="toggle_pressure">Pressure</button>
     </div>
     <div class="alt-size">
       <input class="alt-slider" type="range" min="2" max="48" step="1" data-value="size_px"/>

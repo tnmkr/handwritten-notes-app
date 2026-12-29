@@ -66,6 +66,10 @@ body.alt-pen-panel {
   border-color: var(--accent);
 }
 
+.alt-pressure {
+  flex-basis: 72dp;
+}
+
 .alt-size {
   display: flex;
   align-items: center;

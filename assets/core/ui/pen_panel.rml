@@ -11,6 +11,10 @@
       <button class="tip" data-class-selected="tip == 2" data-event-click="select_tip(2)">Highlighter</button>
     </div>
 
+    <div class="pen-group pressure">
+      <button class="pressure-toggle" data-class-selected="pressure_enabled" data-event-click="toggle_pressure">Pressure</button>
+    </div>
+
     <div class="pen-group size">
       <span class="size-label kit-optional">Size</span>
       <input class="size-slider" type="range" min="2" max="48" step="1" data-value="size_px"/>

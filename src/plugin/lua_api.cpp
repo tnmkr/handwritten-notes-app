@@ -408,9 +408,10 @@ void BindHostApi(sol::state& lua, PluginHost& host,
   pen.set_function("get", [&host, &plugin, L, require]() -> sol::object {
     if (!require("pen")) return sol::nil;
     const PenService::State state = host.pen().state();
-    return plugin.lua->create_table_with("size", state.size, "color_index",
-                                          state.color_index, "tip",
-                                          static_cast<int>(state.tip));
+    return plugin.lua->create_table_with(
+        "size", state.size, "color_index", state.color_index, "tip",
+        static_cast<int>(state.tip), "pressure_enabled",
+        state.pressure_enabled);
   });
   pen.set_function("limits", [&plugin, L, require]() -> sol::object {
     if (!require("pen")) return sol::nil;
@@ -429,6 +430,10 @@ void BindHostApi(sol::state& lua, PluginHost& host,
   pen.set_function("set_tip", [&host, L, require](int tip) {
     if (!require("pen")) return;
     host.pen().SetTip(static_cast<PenTip>(tip));
+  });
+  pen.set_function("set_pressure_enabled", [&host, L, require](bool enabled) {
+    if (!require("pen")) return;
+    host.pen().SetPressureEnabled(enabled);
   });
   pen.set_function("reset", [&host, L, require]() {
     if (!require("pen")) return;
@@ -452,7 +457,8 @@ void BindHostApi(sol::state& lua, PluginHost& host,
                   *plugin_ptr, "pen.subscribe callback", [&]() {
                     sol::table state = plugin_ptr->lua->create_table_with(
                         "size", after.size, "color_index", after.color_index,
-                        "tip", static_cast<int>(after.tip));
+                        "tip", static_cast<int>(after.tip),
+                        "pressure_enabled", after.pressure_enabled);
                     return (*holder)(state);
                   });
               if (!ok) {

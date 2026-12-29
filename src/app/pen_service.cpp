@@ -9,8 +9,8 @@
 namespace {
 constexpr float kEpsilon = 0.25f;
 
-ink::BrushFamily FamilyFor(PenTip tip) {
-  switch (tip) {
+ink::BrushFamily FamilyFor(const PenService::State& state) {
+  switch (state.tip) {
     case PenTip::kMarker:
       return ink::stock_brushes::Marker();
     case PenTip::kHighlighter:
@@ -18,7 +18,9 @@ ink::BrushFamily FamilyFor(PenTip tip) {
     case PenTip::kPressurePen:
       break;
   }
-  return ink::stock_brushes::PressurePen();
+  // Pressure off: fixed-width round stroke, no pressure/speed behaviors.
+  return state.pressure_enabled ? ink::stock_brushes::PressurePen()
+                                : ink::stock_brushes::Marker();
 }
 
 ink::Color ColorFor(int index, PenTip tip) {
@@ -53,6 +55,12 @@ void PenService::SetTip(PenTip tip) {
   Update(next);
 }
 
+void PenService::SetPressureEnabled(bool enabled) {
+  State next = state_;
+  next.pressure_enabled = enabled;
+  Update(next);
+}
+
 void PenService::Reset() { Update(State{}); }
 
 void PenService::Update(State next) {
@@ -79,7 +87,7 @@ void PenService::Unsubscribe(Subscription id) {
 
 void PenService::RebuildBrush() {
   absl::StatusOr<ink::Brush> next = ink::Brush::Create(
-      FamilyFor(state_.tip), ColorFor(state_.color_index, state_.tip),
+      FamilyFor(state_), ColorFor(state_.color_index, state_.tip),
       static_cast<float>(state_.size), kEpsilon);
   if (!next.ok()) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Brush::Create failed: %s",

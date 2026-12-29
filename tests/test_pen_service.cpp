@@ -3,6 +3,7 @@
 #include <cmath>
 #include <vector>
 
+#include "ink/brush/stock_brushes.h"
 #include "ink/color/color.h"
 #include "test_harness.h"
 
@@ -109,6 +110,48 @@ TEST(PenServiceSubscriptionsAndReset) {
   CHECK(pen.state() == PenService::State{});
   CHECK(Near(pen.brush().GetSize(), float(kDefaultPenSize)));
   CHECK(Near(pen.brush().GetColor().GetAlphaFloat(), 1.0f));
+}
+
+TEST(PenServicePressureToggle) {
+  PenService pen;
+  CHECK(pen.state().pressure_enabled);
+  CHECK(pen.brush().GetFamily() == ink::stock_brushes::PressurePen());
+
+  int events = 0;
+  bool saw_before = false;
+  bool saw_after = false;
+  const auto sub = pen.Subscribe(
+      [&](const PenService::State& before, const PenService::State& after) {
+        ++events;
+        saw_before = before.pressure_enabled;
+        saw_after = after.pressure_enabled;
+      });
+  pen.SetPressureEnabled(false);
+  CHECK(!pen.state().pressure_enabled);
+  CHECK(pen.brush().GetFamily() == ink::stock_brushes::Marker());
+  CHECK(events == 1);
+  CHECK(saw_before);
+  CHECK(!saw_after);
+  pen.SetPressureEnabled(false);  // unchanged -> no notification
+  CHECK(events == 1);
+  pen.Unsubscribe(sub);
+
+  // Pen tip stays fixed-width across other changes; Marker/Highlighter keep
+  // their own families.
+  pen.SetSize(14);
+  CHECK(pen.brush().GetFamily() == ink::stock_brushes::Marker());
+  CHECK(Near(pen.brush().GetSize(), 14.0f));
+  pen.SetTip(PenTip::kHighlighter);
+  CHECK(pen.brush().GetFamily() == ink::stock_brushes::Highlighter());
+  pen.SetTip(PenTip::kMarker);
+  CHECK(pen.brush().GetFamily() == ink::stock_brushes::Marker());
+  pen.SetTip(PenTip::kPressurePen);
+  CHECK(pen.brush().GetFamily() == ink::stock_brushes::Marker());
+
+  // Reset restores pressure sensitivity and the PressurePen family.
+  pen.Reset();
+  CHECK(pen.state() == PenService::State{});
+  CHECK(pen.brush().GetFamily() == ink::stock_brushes::PressurePen());
 }
 
 TEST(PenServicePaletteMatchesSwatchConstants) {

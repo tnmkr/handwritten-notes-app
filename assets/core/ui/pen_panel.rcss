@@ -26,6 +26,12 @@ body.pen-panel {
   flex-basis: 190dp;
 }
 
+.pen-group.pressure {
+  flex-grow: 0;
+  flex-shrink: 0;
+  flex-basis: 104dp;
+}
+
 .pen-group.size {
   flex-basis: 170dp;
 }
@@ -56,6 +62,29 @@ body.pen-panel {
 }
 
 .tip.selected {
+  background-color: var(--accent);
+  color: var(--accent-on);
+}
+
+/* ---- pressure toggle (on = accent, off = neutral) ---- */
+.pressure-toggle {
+  flex-grow: 1;
+  flex-shrink: 1;
+  height: 40dp;
+  margin: 2dp;
+  border-radius: var(--radius-m);
+  background-color: var(--surface-variant);
+  color: var(--on-surface-muted);
+  font-size: var(--font-s);
+  font-weight: bold;
+  transition: background-color 0.12s ease-out, color 0.12s ease-out;
+}
+
+.pressure-toggle:hover {
+  background-color: var(--surface-variant-hover);
+}
+
+.pressure-toggle.selected {
   background-color: var(--accent);
   color: var(--accent-on);
 }

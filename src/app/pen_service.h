@@ -34,6 +34,10 @@ class PenService {
     int size = kDefaultPenSize;
     int color_index = 0;
     PenTip tip = PenTip::kPressurePen;
+    // When false the Pen tip draws with Ink's fixed-width round Marker brush
+    // instead of the pressure-sensitive PressurePen. Marker and Highlighter
+    // never respond to pressure, so the flag only affects `kPressurePen`.
+    bool pressure_enabled = true;
     bool operator==(const State&) const = default;
   };
   using Listener = std::function<void(const State& before, const State& after)>;
@@ -47,6 +51,7 @@ class PenService {
   void SetSize(int px);
   void SetColorIndex(int index);
   void SetTip(PenTip tip);
+  void SetPressureEnabled(bool enabled);
   void Reset();
 
   Subscription Subscribe(Listener listener);
