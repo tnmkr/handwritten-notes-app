@@ -1779,6 +1779,23 @@ struct Workbench::Impl {
     return false;
   }
 
+  // True when any UI surface can draw on top of the stage rect, so the cached
+  // UI layer must be composited over the whole window. Docked panels, the
+  // header and chips live outside the stage; floating panels, menus, sheets
+  // and drag previews do not.
+  bool ChromeOverlapsStage() const {
+    if (menu_open_) return true;
+    if (!sheet_open_panel_.empty()) return true;
+    if (drag_.has_value()) return true;
+    for (const auto& [id, panel] : mounted_) {
+      if (panel && panel->has_placement &&
+          panel->placement.kind == PresentationKind::kFloating) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // --- frame ----------------------------------------------------------------
   void Update() {
     const auto start = std::chrono::steady_clock::now();
@@ -1951,6 +1968,10 @@ void Workbench::MarkDirty() { impl_->MarkDirty(); }
 
 bool Workbench::NeedsUpdate() const {
   return impl_->dirty_ || impl_->geometry_changed_;
+}
+
+bool Workbench::ChromeOverlapsStage() const {
+  return impl_->ChromeOverlapsStage();
 }
 
 void Workbench::OnViewportChanged() {

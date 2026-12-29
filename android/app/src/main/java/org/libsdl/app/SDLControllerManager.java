@@ -814,28 +814,35 @@ class SDLGenericMotionListener_API14 implements View.OnGenericMotionListener {
                         break;
                 }
             } else if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
-                switch (action) {
-                    case MotionEvent.ACTION_HOVER_ENTER:
-                    case MotionEvent.ACTION_HOVER_MOVE:
-                    case MotionEvent.ACTION_HOVER_EXIT:
-                        x = event.getX(i);
-                        y = event.getY(i);
-                        float p = event.getPressure(i);
-                        if (p > 1.0f) {
-                            // may be larger than 1.0f on some devices
-                            // see the documentation of getPressure(i)
-                            p = 1.0f;
-                        }
+                // Thin hook: stylus hover events go to the native C++ pen
+                // pipeline (SDLActivity.onNativeStylusEvent); keep SDL's
+                // onNativePen path only as a fallback.
+                if (SDLActivity.onNativeStylusEvent(event, i)) {
+                    consumed = true;
+                } else {
+                    switch (action) {
+                        case MotionEvent.ACTION_HOVER_ENTER:
+                        case MotionEvent.ACTION_HOVER_MOVE:
+                        case MotionEvent.ACTION_HOVER_EXIT:
+                            x = event.getX(i);
+                            y = event.getY(i);
+                            float p = event.getPressure(i);
+                            if (p > 1.0f) {
+                                // may be larger than 1.0f on some devices
+                                // see the documentation of getPressure(i)
+                                p = 1.0f;
+                            }
 
-                        // BUTTON_STYLUS_PRIMARY is 2^5, so shift by 4, and apply SDL_PEN_INPUT_DOWN/SDL_PEN_INPUT_ERASER_TIP
-                        int buttons = (event.getButtonState() >> 4) | (1 << (toolType == MotionEvent.TOOL_TYPE_STYLUS ? 0 : 30));
-                        if ((event.getButtonState() & MotionEvent.BUTTON_TERTIARY) != 0) {
-                            buttons |= 0x08;
-                        }
+                            // BUTTON_STYLUS_PRIMARY is 2^5, so shift by 4, and apply SDL_PEN_INPUT_DOWN/SDL_PEN_INPUT_ERASER_TIP
+                            int buttons = (event.getButtonState() >> 4) | (1 << (toolType == MotionEvent.TOOL_TYPE_STYLUS ? 0 : 30));
+                            if ((event.getButtonState() & MotionEvent.BUTTON_TERTIARY) != 0) {
+                                buttons |= 0x08;
+                            }
 
-                        SDLActivity.onNativePen(event.getPointerId(i), getPenDeviceType(event.getDevice()), buttons, action, x, y, p);
-                        consumed = true;
-                        break;
+                            SDLActivity.onNativePen(event.getPointerId(i), getPenDeviceType(event.getDevice()), buttons, action, x, y, p);
+                            consumed = true;
+                            break;
+                    }
                 }
             }
         }

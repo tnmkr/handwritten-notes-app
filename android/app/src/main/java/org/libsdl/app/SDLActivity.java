@@ -33,6 +33,7 @@ import android.view.Display;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.PointerIcon;
 import android.view.Surface;
 import android.view.View;
@@ -1076,6 +1077,11 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                                             int action, float x,
                                             float y, float p);
     public static native void onNativePen(int penId, int device_type, int button, int action, float x, float y, float p);
+    // Native stylus pipeline (src/platform/android_pen_input.cpp): consumes the
+    // raw stylus MotionEvent for C++ (historical samples, real event
+    // timestamps, and the front-buffered wet-ink pad). Returns false to fall
+    // back to onNativePen.
+    public static native boolean onNativeStylusEvent(MotionEvent event, int pointerIndex);
     public static native void onNativeAccel(float x, float y, float z);
     public static native void onNativeClipboardChanged();
     public static native void onNativeSurfaceCreated();

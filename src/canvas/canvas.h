@@ -52,6 +52,14 @@ class Canvas {
   void SetPredictionEnabled(bool enabled) { prediction_enabled_ = enabled; }
   bool prediction_enabled() const { return prediction_enabled_; }
 
+  // Android front-buffered wet-pad ownership: while true the pad draws the
+  // active stroke preview. Update() defers Ink shape updates (inputs simply
+  // accumulate) until the stroke finishes, and Draw() skips the active stroke.
+  // At pen-up Update() enqueues all accumulated inputs and finishes the stroke
+  // so the committed geometry is drawn in the main window instead.
+  void SetPadOwned(bool owned) { pad_owned_ = owned; }
+  bool pad_owned() const { return pad_owned_; }
+
   // Draws a tiny throwaway stroke so Ink's GL pipeline resources are created
   // before the first real stroke (caller clears the frame afterwards).
   void Prewarm(const ink::Brush& brush);
@@ -94,6 +102,7 @@ class Canvas {
   Uint64 stroke_start_ns_ = 0;
   ActiveInput active_input_ = ActiveInput::kNone;
   bool finish_requested_ = false;
+  bool pad_owned_ = false;
 
   // Predictor state (stage-relative pixels, seconds since stroke start).
   bool prediction_enabled_ = false;

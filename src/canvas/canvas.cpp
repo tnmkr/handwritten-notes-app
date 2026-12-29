@@ -86,6 +86,7 @@ void Canvas::BeginStroke(ActiveInput input, const ink::Brush& brush, float x,
   pending_inputs_.Clear();
   active_input_ = input;
   finish_requested_ = false;
+  pad_owned_ = false;
   const ink::StrokeInput sample =
       input == ActiveInput::kPen
           ? MakePenInput(x, y, ink::Duration32::Zero(), pressure)
@@ -200,16 +201,22 @@ void Canvas::EndPenStroke(float window_x, float window_y, Uint64 timestamp_ns,
 
 bool Canvas::WantsAnimation() const {
   if (active_input_ == ActiveInput::kNone) return false;
+  // While the wet pad owns the preview, the main loop has nothing to animate
+  // until the stroke finishes and needs to be committed.
+  if (pad_owned_ && !finish_requested_) return false;
   if (!pending_inputs_.IsEmpty() || finish_requested_) return true;
   return active_stroke_.NeedsUpdate();
 }
 
 void Canvas::Update(Uint64 now_ns) {
   if (active_input_ == ActiveInput::kNone) return;
+  // Pad-owned stroke: keep accumulating inputs in pending_inputs_ without
+  // touching Ink until pen-up, then commit the whole stroke in one go below.
+  if (pad_owned_ && !finish_requested_) return;
 
   if (!pending_inputs_.IsEmpty()) {
     ink::StrokeInputBatch predicted;
-    if (prediction_enabled_) AppendPrediction(predicted);
+    if (prediction_enabled_ && !pad_owned_) AppendPrediction(predicted);
     const absl::Status status =
         active_stroke_.EnqueueInputs(pending_inputs_, predicted);
     pending_inputs_.Clear();
@@ -235,6 +242,7 @@ void Canvas::Update(Uint64 now_ns) {
     finished_strokes_.push_back(active_stroke_.CopyToStroke());
     active_input_ = ActiveInput::kNone;
     finish_requested_ = false;
+    pad_owned_ = false;
   } else if (active_stroke_.NeedsUpdate()) {
     const absl::Status status = active_stroke_.UpdateShape(now_time);
     if (!status.ok()) {
@@ -254,7 +262,7 @@ bool Canvas::Draw(const ink::AffineTransform& canvas_to_ndc) {
       return false;
     }
   }
-  if (active_input_ != ActiveInput::kNone) {
+  if (active_input_ != ActiveInput::kNone && !pad_owned_) {
     const absl::Status status = renderer_.Draw(
         active_stroke_, ink::AffineTransform::Identity(), canvas_to_ndc);
     if (!status.ok()) {
@@ -302,5 +310,6 @@ void Canvas::Clear() {
     pending_inputs_.Clear();
     active_input_ = ActiveInput::kNone;
     finish_requested_ = false;
+    pad_owned_ = false;
   }
 }

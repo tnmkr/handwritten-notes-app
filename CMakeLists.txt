@@ -161,7 +161,11 @@ target_link_libraries(notes_app PUBLIC
 target_compile_definitions(notes_app PUBLIC RMLUI_SDL_VERSION_MAJOR=3)
 
 if(ANDROID)
-  target_link_libraries(notes_app PUBLIC GLESv3)
+  target_sources(notes_app PRIVATE
+    src/platform/android_pen_input.cpp
+    src/platform/android_wet_pad.cpp
+  )
+  target_link_libraries(notes_app PUBLIC GLESv3 EGL android dl)
   add_library(main SHARED src/main.cpp)
   target_link_libraries(main PRIVATE notes_app ${NOTES_SDL_TARGET})
 else()

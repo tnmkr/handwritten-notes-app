@@ -1,10 +1,21 @@
 package com.example.handwrittennotes;
 
+import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.os.Build;
+import android.os.Bundle;
 import android.util.Log;
 import android.view.Display;
+import android.view.MotionEvent;
 import android.view.Surface;
+import android.view.SurfaceControl;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 
 import org.libsdl.app.SDLActivity;
 
@@ -15,6 +26,86 @@ import org.libsdl.app.SDLActivity;
  */
 public class NotesActivity extends SDLActivity {
     private static final String TAG = "NotesActivity";
+
+    /**
+     * Transparent overlay for the native C++ front-buffered wet-ink pad. Only
+     * exists on API 34+ (ASurfaceControl_fromJava); all drawing, EGL and input
+     * routing live in src/platform/android_wet_pad.cpp.
+     */
+    private WetPadView mWetPadView;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT < 34) return;
+        ViewGroup content = findViewById(android.R.id.content);
+        if (content == null) return;
+        mWetPadView = new WetPadView(this);
+        content.addView(mWetPadView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /**
+     * Thin shell for the C++ wet-ink pad: a non-interactive translucent
+     * SurfaceView placed above SDL's surface, forwarding its Surface and
+     * SurfaceControl. Touch/hover events fall through to SDL's surface.
+     */
+    private static final class WetPadView extends SurfaceView
+            implements SurfaceHolder.Callback {
+        WetPadView(Context context) {
+            super(context);
+            setZOrderMediaOverlay(true);
+            setClickable(false);
+            setFocusable(false);
+            setFocusableInTouchMode(false);
+            setBackgroundColor(Color.TRANSPARENT);
+            getHolder().setFormat(PixelFormat.TRANSLUCENT);
+            getHolder().addCallback(this);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            return false;
+        }
+
+        @Override
+        public boolean onHoverEvent(MotionEvent event) {
+            return false;
+        }
+
+        @Override
+        public void surfaceCreated(SurfaceHolder holder) {
+            pushSurface(holder);
+        }
+
+        @Override
+        public void surfaceChanged(SurfaceHolder holder, int format,
+                                   int width, int height) {
+            pushSurface(holder);
+        }
+
+        @Override
+        public void surfaceDestroyed(SurfaceHolder holder) {
+            nativeWetPadSurface(null, null, 0, 0);
+        }
+
+        private void pushSurface(SurfaceHolder holder) {
+            if (Build.VERSION.SDK_INT < 34) return;
+            SurfaceControl control = null;
+            try {
+                control = getSurfaceControl();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "wet pad getSurfaceControl failed", e);
+            }
+            nativeWetPadSurface(holder.getSurface(), control, getWidth(),
+                    getHeight());
+        }
+    }
+
+    /** Implemented in src/platform/android_wet_pad.cpp. */
+    private static native void nativeWetPadSurface(
+            Surface surface, SurfaceControl control, int width, int height);
 
     /**
      * Forwards command-line arguments from the launching intent to native
