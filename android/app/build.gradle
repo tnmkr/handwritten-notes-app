@@ -41,6 +41,12 @@ android {
         }
     }
 
+    sourceSets {
+        main {
+            assets.srcDirs += ['../../assets']
+        }
+    }
+
     lint {
         abortOnError = false
     }
