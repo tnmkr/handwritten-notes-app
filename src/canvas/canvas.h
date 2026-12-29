@@ -43,6 +43,18 @@ class Canvas {
   // application should produce another frame even without new input events.
   bool WantsAnimation() const;
 
+  // Opt-in stroke-end prediction: while drawing, extrapolates the newest real
+  // input forward by a short horizon (a fraction of a frame to ~1.5 frames)
+  // and passes it to Ink as predicted inputs, so the rendered tip sits closer
+  // to the physical pen under display latency. Predictions are replaced by
+  // real samples on the next frame and discarded when the stroke ends.
+  void SetPredictionEnabled(bool enabled) { prediction_enabled_ = enabled; }
+  bool prediction_enabled() const { return prediction_enabled_; }
+
+  // Draws a tiny throwaway stroke so Ink's GL pipeline resources are created
+  // before the first real stroke (caller clears the frame afterwards).
+  void Prewarm(const ink::Brush& brush);
+
   // Feeds queued inputs to Ink, advances the active stroke and finishes it
   // when its end sample has arrived.
   void Update(Uint64 now_ns);
@@ -68,6 +80,8 @@ class Canvas {
                 float pressure);
   void EndStrokeInput(ActiveInput input, float x, float y, Uint64 timestamp_ns,
                       float pressure);
+  void RecordRealSample(float x, float y, Uint64 timestamp_ns, float pressure);
+  void AppendPrediction(ink::StrokeInputBatch& predicted) const;
 
   SDL_Window* window_ = nullptr;
   ink::rendering::opengl::OpenGlRenderer& renderer_;
@@ -79,4 +93,12 @@ class Canvas {
   Uint64 stroke_start_ns_ = 0;
   ActiveInput active_input_ = ActiveInput::kNone;
   bool finish_requested_ = false;
+
+  // Predictor state (stage-relative pixels, seconds since stroke start).
+  bool prediction_enabled_ = false;
+  ink::Point last_sample_pos_{};
+  float last_sample_time_s_ = 0.0f;
+  float last_sample_pressure_ = 0.5f;
+  float velocity_x_ = 0.0f;  // px/s, smoothed
+  float velocity_y_ = 0.0f;
 };

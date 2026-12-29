@@ -2,6 +2,9 @@
 
 #include <SDL3/SDL_log.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
 
 // Nanoseconds on SDL's monotonic clock -> Ink's stroke-relative duration.
@@ -88,6 +91,58 @@ void Canvas::BeginStroke(ActiveInput input, const ink::Brush& brush, float x,
           ? MakePenInput(x, y, ink::Duration32::Zero(), pressure)
           : MakeMouseInput(x, y, ink::Duration32::Zero());
   AppendInput(pending_inputs_, sample);
+  last_sample_pos_ = sample.position;
+  last_sample_time_s_ = 0.0f;
+  last_sample_pressure_ = sample.pressure;
+  velocity_x_ = 0.0f;
+  velocity_y_ = 0.0f;
+}
+
+void Canvas::RecordRealSample(float x, float y, Uint64 timestamp_ns,
+                              float pressure) {
+  const ink::Point pos = WindowToCanvas(x, y);
+  const float t =
+      static_cast<float>(static_cast<double>(timestamp_ns) / 1e9);
+  const float dt = t - last_sample_time_s_;
+  if (dt >= 0.002f) {
+    const float inst_vx = (pos.x - last_sample_pos_.x) / dt;
+    const float inst_vy = (pos.y - last_sample_pos_.y) / dt;
+    // Short gaps blend toward the newest velocity; gaps over ~20 ms (slower
+    // sampling or a pause) replace the estimate outright.
+    const float alpha = std::clamp(dt / 0.02f, 0.25f, 1.0f);
+    velocity_x_ += (inst_vx - velocity_x_) * alpha;
+    velocity_y_ += (inst_vy - velocity_y_) * alpha;
+  }
+  last_sample_pos_ = pos;
+  last_sample_time_s_ = t;
+  last_sample_pressure_ = pressure;
+}
+
+void Canvas::AppendPrediction(ink::StrokeInputBatch& predicted) const {
+  if (active_input_ == ActiveInput::kNone || finish_requested_) return;
+  const float speed =
+      std::sqrt(velocity_x_ * velocity_x_ + velocity_y_ * velocity_y_);
+  constexpr float kMinSpeed = 40.0f;    // px/s: below this, extrapolation is noise
+  constexpr float kMaxSpeed = 8000.0f;  // px/s
+  constexpr float kHorizon = 0.016f;    // seconds ahead of the newest sample
+  constexpr float kStep = 0.008f;
+  if (speed < kMinSpeed) return;
+  const float scale = std::min(speed, kMaxSpeed) / speed;
+  const float vx = velocity_x_ * scale;
+  const float vy = velocity_y_ * scale;
+  const auto tool = active_input_ == ActiveInput::kPen
+                        ? ink::StrokeInput::ToolType::kStylus
+                        : ink::StrokeInput::ToolType::kMouse;
+  for (float ahead = kStep; ahead <= kHorizon + 1e-4f; ahead += kStep) {
+    ink::StrokeInput input;
+    input.tool_type = tool;
+    input.position = {last_sample_pos_.x + vx * ahead,
+                      last_sample_pos_.y + vy * ahead};
+    input.elapsed_time =
+        ink::Duration32::Seconds(last_sample_time_s_ + ahead);
+    input.pressure = last_sample_pressure_;
+    if (!predicted.Append(input).ok()) break;
+  }
 }
 
 void Canvas::AddPoint(ActiveInput input, float x, float y, Uint64 timestamp_ns,
@@ -100,6 +155,8 @@ void Canvas::AddPoint(ActiveInput input, float x, float y, Uint64 timestamp_ns,
           ? MakePenInput(x, y, NanosToDuration(delta_ns), pressure)
           : MakeMouseInput(x, y, NanosToDuration(delta_ns));
   AppendInput(pending_inputs_, sample);
+  RecordRealSample(x, y, delta_ns,
+                   input == ActiveInput::kPen ? ClampPressure(pressure) : 0.5f);
 }
 
 void Canvas::EndStrokeInput(ActiveInput input, float x, float y,
@@ -151,7 +208,10 @@ void Canvas::Update(Uint64 now_ns) {
   if (active_input_ == ActiveInput::kNone) return;
 
   if (!pending_inputs_.IsEmpty()) {
-    const absl::Status status = active_stroke_.EnqueueInputs(pending_inputs_, {});
+    ink::StrokeInputBatch predicted;
+    if (prediction_enabled_) AppendPrediction(predicted);
+    const absl::Status status =
+        active_stroke_.EnqueueInputs(pending_inputs_, predicted);
     pending_inputs_.Clear();
     if (!status.ok()) {
       SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -204,6 +264,35 @@ bool Canvas::Draw(const ink::AffineTransform& canvas_to_ndc) {
     }
   }
   return true;
+}
+
+void Canvas::Prewarm(const ink::Brush& brush) {
+  ink::InProgressStroke warm;
+  warm.Start(brush);
+  ink::StrokeInputBatch inputs;
+  for (int i = 0; i < 3; ++i) {
+    ink::StrokeInput input;
+    input.tool_type = ink::StrokeInput::ToolType::kStylus;
+    input.position = {2.0f + 2.0f * static_cast<float>(i), 2.0f};
+    input.elapsed_time = ink::Duration32::Millis(8.0f * static_cast<float>(i));
+    input.pressure = 0.5f;
+    if (!inputs.Append(input).ok()) return;
+  }
+  if (!warm.EnqueueInputs(inputs, {}).ok()) return;
+  warm.FinishInputs();
+  for (int i = 0; i < 8 && warm.NeedsUpdate(); ++i) {
+    if (!warm.UpdateShape(ink::Duration32::Seconds(0.05f)).ok()) return;
+  }
+  // The caller binds a small scratch viewport (64x64) before calling.
+  constexpr float kWarmViewport = 64.0f;
+  const ink::AffineTransform to_ndc(2.0f / kWarmViewport, 0.0f, -1.0f, 0.0f,
+                                    -2.0f / kWarmViewport, 1.0f);
+  const absl::Status status = renderer_.Draw(
+      warm, ink::AffineTransform::Identity(), to_ndc);
+  if (!status.ok()) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Ink prewarm draw failed: %s",
+                status.ToString().c_str());
+  }
 }
 
 void Canvas::Clear() {

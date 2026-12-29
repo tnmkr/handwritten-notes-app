@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -130,6 +131,11 @@ struct Options {
   // 1 = vsync-locked present (default), 0 = present as soon as drawn. Exposed
   // for on-device latency A/B measurements.
   int swap_interval = 1;
+  // 0 = Ink shader-based anti-aliasing (default), or an MSAA sample count
+  // (1 disables anti-aliasing, 2/4 enable hardware MSAA).
+  int msaa = 0;
+  // Opt-in stroke-end prediction (off until tuned on physical stylus hardware).
+  bool predict = false;
 };
 
 bool ParseArgs(int argc, char** argv, Options& out) {
@@ -159,6 +165,15 @@ bool ParseArgs(int argc, char** argv, Options& out) {
         return false;
       }
       out.swap_interval = value == "1" ? 1 : 0;
+    } else if (arg == "--msaa" && i + 1 < argc) {
+      const int value = std::atoi(argv[++i]);
+      if (value < 0 || value > 8) {
+        std::fprintf(stderr, "--msaa expects 0..8, got '%s'\n", argv[i]);
+        return false;
+      }
+      out.msaa = value;
+    } else if (arg == "--predict") {
+      out.predict = true;
     } else {
       std::fprintf(stderr, "Unknown argument: %s\n", arg.c_str());
     }
@@ -366,6 +381,7 @@ int main(int argc, char* argv[]) {
   using ink::rendering::opengl::OpenGlRenderer;
   OpenGlRenderer::Options ink_options = OpenGlRenderer::DefaultOptions();
   ink_options.get_proc_address = &LoadGlProc;
+  if (options.msaa > 0) ink_options.sample_count = options.msaa;
 
   absl::StatusOr<OpenGlRenderer> renderer =
       OpenGlRenderer::Create(/*texture_store=*/nullptr, ink_options);
@@ -430,6 +446,15 @@ int main(int argc, char* argv[]) {
       workbench.SetScreen("editor");
 
       Canvas canvas(glc.window, *renderer);
+      canvas.SetPredictionEnabled(options.predict);
+      if (options.predict) {
+        SDL_Log("Stroke-end prediction: on (experimental)");
+      }
+      // Warm Ink's GL pipeline with a throwaway stroke in a scratch viewport
+      // so the first real stroke does not pay first-use setup cost. The first
+      // presented frame clears this away.
+      gl.Viewport(0, 0, 64, 64);
+      canvas.Prewarm(pen.brush());
 
       SDL_Log("Controls: draw with mouse/finger/pen; use panel chrome for "
               "placement; C clears; Esc closes menu/sheet or quits.");
