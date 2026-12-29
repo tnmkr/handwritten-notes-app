@@ -1,6 +1,5 @@
 #include "ui/workbench.h"
 
-#include <SDL3/SDL.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -8,6 +7,7 @@
 #include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Log.h>
 #include <RmlUi/Core/StyleSheetContainer.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <chrono>
@@ -64,12 +64,24 @@ std::string EscapeRml(std::string_view text) {
   out.reserve(text.size() + 8);
   for (char c : text) {
     switch (c) {
-      case '&': out += "&amp;"; break;
-      case '<': out += "&lt;"; break;
-      case '>': out += "&gt;"; break;
-      case '"': out += "&quot;"; break;
-      case '\'': out += "&#39;"; break;
-      default: out.push_back(c); break;
+      case '&':
+        out += "&amp;";
+        break;
+      case '<':
+        out += "&lt;";
+        break;
+      case '>':
+        out += "&gt;";
+        break;
+      case '"':
+        out += "&quot;";
+        break;
+      case '\'':
+        out += "&#39;";
+        break;
+      default:
+        out.push_back(c);
+        break;
     }
   }
   return out;
@@ -148,7 +160,6 @@ struct Workbench::Impl {
     DockEdge applied_dock_edge = DockEdge::kBottom;
     bool has_applied_chip_rect = false;
     Recti applied_chip_rect;
-
   };
 
   struct DragState {
@@ -305,8 +316,7 @@ struct Workbench::Impl {
     return doc;
   }
 
-  Rml::ElementDocument* CreateChromeDoc(const std::string& asset_path,
-                                        int z) {
+  Rml::ElementDocument* CreateChromeDoc(const std::string& asset_path, int z) {
     Rml::ElementDocument* doc = LoadHostDoc(asset_path);
     if (doc == nullptr) return nullptr;
     doc->SetProperty("z-index", std::to_string(z));
@@ -354,16 +364,16 @@ struct Workbench::Impl {
 
   DpRect ComputeUsableDp() const {
     const float ratio = ui_.dp_scale();
-    const int win_w =
-        static_cast<int>(std::floor(ui_.render_width() / std::max(0.01f, ratio)));
-    const int win_h =
-        static_cast<int>(std::floor(ui_.render_height() / std::max(0.01f, ratio)));
+    const int win_w = static_cast<int>(
+        std::floor(ui_.render_width() / std::max(0.01f, ratio)));
+    const int win_h = static_cast<int>(
+        std::floor(ui_.render_height() / std::max(0.01f, ratio)));
     DpRect usable;
     usable.x = std::min(safe_left_dp_, std::max(0, win_w));
     usable.y = std::min(safe_top_dp_, std::max(0, win_h));
     usable.w = std::max(0, win_w - safe_left_dp_ - safe_right_dp_);
-    usable.h = std::max(0, win_h - safe_top_dp_ - safe_bottom_dp_ -
-                               keyboard_inset_dp_);
+    usable.h = std::max(
+        0, win_h - safe_top_dp_ - safe_bottom_dp_ - keyboard_inset_dp_);
     return usable;
   }
 
@@ -401,10 +411,10 @@ struct Workbench::Impl {
     // SDL returns the full window rect when no platform safe area applies.
     // Compare against both pixel and logical window sizes so high-density
     // platforms that report logical units do not produce bogus insets.
-    const bool full_rect =
-        safe.w > 0 && safe.h > 0 && safe.x == 0 && safe.y == 0 &&
-        ((safe.w == full_w && safe.h == full_h) ||
-         (safe.w == window_w && safe.h == window_h));
+    const bool full_rect = safe.w > 0 && safe.h > 0 && safe.x == 0 &&
+                           safe.y == 0 &&
+                           ((safe.w == full_w && safe.h == full_h) ||
+                            (safe.w == window_w && safe.h == window_h));
     if (has_safe_area && safe.w > 0 && safe.h > 0 && !full_rect) {
       // SDL reports the safe rect in window pixel coordinates; the workbench
       // consumes insets in dp.
@@ -501,8 +511,8 @@ struct Workbench::Impl {
     const std::string screen = desc.screen;
     const std::string id = desc.id;
     presets_.push_back(std::make_unique<PresetDescriptor>(std::move(desc)));
-    SDL_Log("[workbench] preset '%s' registered for screen '%s'",
-            id.c_str(), screen.c_str());
+    SDL_Log("[workbench] preset '%s' registered for screen '%s'", id.c_str(),
+            screen.c_str());
     if (!wb_.active_screen_.empty() && screen == wb_.active_screen_) {
       if (FillPresetDefaults()) SaveLayout();
       MarkDirty();
@@ -569,8 +579,7 @@ struct Workbench::Impl {
   }
 
   bool FillPresetDefaults() {
-    const PresetDescriptor* preset =
-        FindPresetForScreen(wb_.active_screen_);
+    const PresetDescriptor* preset = FindPresetForScreen(wb_.active_screen_);
     if (preset == nullptr) return false;
     bool changed = false;
     for (const PresetPanel& panel : preset->panels) {
@@ -621,14 +630,16 @@ struct Workbench::Impl {
       if (!layout_path_.empty()) {
         std::error_code ec;
         std::filesystem::remove(layout_path_, ec);
-        SDL_Log("[workbench] layout reset (removed %s)", layout_path_.string().c_str());
+        SDL_Log("[workbench] layout reset (removed %s)",
+                layout_path_.string().c_str());
       }
     } else if (!layout_path_.empty()) {
       WorkspaceLayout loaded;
       std::string error;
       if (LoadLayoutFile(layout_path_, loaded, &error)) {
         wb_.layout_ = std::move(loaded);
-        SDL_Log("[workbench] loaded layout from %s", layout_path_.string().c_str());
+        SDL_Log("[workbench] loaded layout from %s",
+                layout_path_.string().c_str());
       } else {
         std::error_code ec;
         if (std::filesystem::exists(layout_path_, ec)) {
@@ -654,7 +665,8 @@ struct Workbench::Impl {
     EnsureHeaderDoc();
     if (FindScreen(screen_id) == nullptr) {
       SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                  "[workbench] screen '%s' is not registered", screen_id.c_str());
+                  "[workbench] screen '%s' is not registered",
+                  screen_id.c_str());
     }
     if (FillPresetDefaults()) SaveLayout();
     MarkDirty();
@@ -707,8 +719,7 @@ struct Workbench::Impl {
           SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                        "[workbench] panel '%s' from '%s' requested data-model "
                        "'%s' without permission",
-                       desc.id.c_str(), desc.plugin_id.c_str(),
-                       model.c_str());
+                       desc.id.c_str(), desc.plugin_id.c_str(), model.c_str());
           doc->Close();
           return nullptr;
         }
@@ -719,21 +730,24 @@ struct Workbench::Impl {
     return doc;
   }
 
-  bool MountPanel(const std::string& panel_id, const PanelDescriptor* provider) {
+  bool MountPanel(const std::string& panel_id,
+                  const PanelDescriptor* provider) {
     Rml::ElementDocument* doc = LoadPanelDocument(*provider);
     if (doc == nullptr) {
-      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                   "[workbench] failed to load panel '%s' from plugin '%s' (%s)",
-                   panel_id.c_str(), provider->plugin_id.c_str(),
-                   provider->rml_path.c_str());
+      SDL_LogError(
+          SDL_LOG_CATEGORY_APPLICATION,
+          "[workbench] failed to load panel '%s' from plugin '%s' (%s)",
+          panel_id.c_str(), provider->plugin_id.c_str(),
+          provider->rml_path.c_str());
       return false;
     }
     auto mp = std::make_unique<MountedPanel>();
     mp->panel_id = panel_id;
     mp->provider = provider;
     mp->doc = doc;
-    AddPanelListener(*mp, doc, "mousedown",
-                     [this, panel_id](Rml::Event&) { OnPanelMousedown(panel_id); });
+    AddPanelListener(*mp, doc, "mousedown", [this, panel_id](Rml::Event&) {
+      OnPanelMousedown(panel_id);
+    });
     doc->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
     mp->doc_visible = true;
     mp->doc_modal = false;
@@ -829,8 +843,8 @@ struct Workbench::Impl {
 
   int AutoHeightDpFor(const MountedPanel& mp) const {
     const float ratio = ui_.dp_scale();
-    return std::max(
-        1, static_cast<int>(std::ceil(mp.measured_height_px / ratio)));
+    return std::max(1,
+                    static_cast<int>(std::ceil(mp.measured_height_px / ratio)));
   }
 
   bool ResolveCachedMeasurements(std::vector<PanelRequest>& requests,
@@ -848,8 +862,7 @@ struct Workbench::Impl {
       const int width_px =
           static_cast<int>(std::lround(p.measure_width_dp * ratio));
       const std::string box = BoxClassForWidthDp(p.measure_width_dp);
-      if (mp->measured_width_px != width_px ||
-          mp->measured_box_class != box) {
+      if (mp->measured_width_px != width_px || mp->measured_box_class != box) {
         continue;
       }
       requests[i].auto_height_dp = AutoHeightDpFor(*mp);
@@ -864,11 +877,11 @@ struct Workbench::Impl {
     bool changed = false;
     Recti stored = rect;
     if (auto_height) stored.h = 0;
-    const bool rect_same =
-        mp.has_applied_doc && mp.applied_doc.x == stored.x &&
-        mp.applied_doc.y == stored.y && mp.applied_doc.w == stored.w &&
-        mp.applied_auto_height == auto_height &&
-        (auto_height || mp.applied_doc.h == stored.h);
+    const bool rect_same = mp.has_applied_doc && mp.applied_doc.x == stored.x &&
+                           mp.applied_doc.y == stored.y &&
+                           mp.applied_doc.w == stored.w &&
+                           mp.applied_auto_height == auto_height &&
+                           (auto_height || mp.applied_doc.h == stored.h);
     if (!rect_same) {
       SetDocBox(mp.doc, stored, auto_height);
       mp.applied_doc = stored;
@@ -936,9 +949,8 @@ struct Workbench::Impl {
     AddPanelListener(mp, mp.dock_chrome->GetElementById("menu-button"), "click",
                      [this, id](Rml::Event& e) { OpenPanelMenu(id, e); });
     AddPanelListener(mp, mp.dock_chrome->GetElementById("resize-grip"),
-                     "mousedown", [this, id](Rml::Event& e) {
-                       OnResizeMousedown(id, e);
-                     });
+                     "mousedown",
+                     [this, id](Rml::Event& e) { OnResizeMousedown(id, e); });
   }
 
   void EnsureFloatChrome(MountedPanel& mp) {
@@ -949,18 +961,17 @@ struct Workbench::Impl {
     if (mp.float_chrome == nullptr) return;
     SetElementText(mp.float_chrome, "title", mp.provider->title);
     const std::string id = mp.panel_id;
-    AddPanelListener(mp, mp.float_chrome->GetElementById("drag-header"),
-                     "mousedown", [this, id](Rml::Event& e) {
-                       OnFloatHeaderMousedown(id, e);
-                     });
+    AddPanelListener(
+        mp, mp.float_chrome->GetElementById("drag-header"), "mousedown",
+        [this, id](Rml::Event& e) { OnFloatHeaderMousedown(id, e); });
     AddPanelListener(mp, mp.float_chrome->GetElementById("dock-button"),
                      "click", [this, id](Rml::Event&) { OnFloatDock(id); });
     AddPanelListener(mp, mp.float_chrome->GetElementById("menu-button"),
-                     "click", [this, id](Rml::Event& e) { OpenPanelMenu(id, e); });
+                     "click",
+                     [this, id](Rml::Event& e) { OpenPanelMenu(id, e); });
     AddPanelListener(mp, mp.float_chrome->GetElementById("resize-grip"),
-                     "mousedown", [this, id](Rml::Event& e) {
-                       OnResizeMousedown(id, e);
-                     });
+                     "mousedown",
+                     [this, id](Rml::Event& e) { OnResizeMousedown(id, e); });
   }
 
   void EnsureChipDoc(MountedPanel& mp) {
@@ -1037,13 +1048,12 @@ struct Workbench::Impl {
                            mp->applied_chrome);
           }
           ApplyDocGeometry(*mp, client, false,
-                           BoxClassForWidthDp(placement.client.w),
-                           kZDockPanel);
+                           BoxClassForWidthDp(placement.client.w), kZDockPanel);
           break;
         }
         case PresentationKind::kFloating: {
-          const bool was_float = mp->has_applied_doc &&
-                                 mp->float_chrome != nullptr;
+          const bool was_float =
+              mp->has_applied_doc && mp->float_chrome != nullptr;
           EnsureDocShown(*mp, true, false);
           const Recti frame = ToPx(placement.frame);
           const Recti client = ToPx(placement.client);
@@ -1173,7 +1183,8 @@ struct Workbench::Impl {
     if (it != wb_.layout_.panels.end() &&
         it->second.mode == PanelIntent::Mode::kDocked) {
       const PanelIntent& prev = it->second;
-      if (prev.dock_edge == DockEdge::kLeft) intent.anchor = Anchor::kBottomLeft;
+      if (prev.dock_edge == DockEdge::kLeft)
+        intent.anchor = Anchor::kBottomLeft;
       if (prev.dock_edge != DockEdge::kBottom && prev.dock_size_dp > 0) {
         width = prev.dock_size_dp;
       }
@@ -1252,11 +1263,13 @@ struct Workbench::Impl {
     const int card_w = static_cast<int>(std::lround(kMenuWidthDp * ratio));
     const int margin = static_cast<int>(std::lround(kMenuMarginDp * ratio));
     const int row_h = static_cast<int>(std::lround(40 * ratio));
-    const int extra_h = static_cast<int>(std::lround((entries.empty() ? 62 : 38) * ratio));
+    const int extra_h =
+        static_cast<int>(std::lround((entries.empty() ? 62 : 38) * ratio));
     const int card_h = extra_h + static_cast<int>(entries.size()) * row_h;
     int x = static_cast<int>(std::lround(mouse_x_px + 4 * ratio));
     int y = static_cast<int>(std::lround(mouse_y_px + 4 * ratio));
-    if (x + card_w > win_w - margin) x = static_cast<int>(std::lround(mouse_x_px)) - card_w;
+    if (x + card_w > win_w - margin)
+      x = static_cast<int>(std::lround(mouse_x_px)) - card_w;
     if (x < margin) x = margin;
     if (y + card_h > win_h - margin) y = win_h - card_h - margin;
     if (y < margin) y = margin;
@@ -1278,8 +1291,9 @@ struct Workbench::Impl {
 
   void OpenPanelMenu(const std::string& panel_id, Rml::Event& event) {
     const MountedPanel* mp = FindMounted(panel_id);
-    const std::string title =
-        mp != nullptr && mp->provider != nullptr ? mp->provider->title : panel_id;
+    const std::string title = mp != nullptr && mp->provider != nullptr
+                                  ? mp->provider->title
+                                  : panel_id;
     const float mx = event.GetParameter<float>("mouse_x", 0.0f);
     const float my = event.GetParameter<float>("mouse_y", 0.0f);
     std::vector<MenuEntry> entries;
@@ -1287,15 +1301,19 @@ struct Workbench::Impl {
                          CommitPanelIntent(panel_id, MakeFloatIntent(panel_id));
                        }});
     entries.push_back({"Dock left", [this, panel_id] {
-                         CommitPanelIntent(panel_id, MakeDockIntent(DockEdge::kLeft));
+                         CommitPanelIntent(panel_id,
+                                           MakeDockIntent(DockEdge::kLeft));
                        }});
     entries.push_back({"Dock right", [this, panel_id] {
-                         CommitPanelIntent(panel_id, MakeDockIntent(DockEdge::kRight));
+                         CommitPanelIntent(panel_id,
+                                           MakeDockIntent(DockEdge::kRight));
                        }});
     entries.push_back({"Dock bottom", [this, panel_id] {
-                         CommitPanelIntent(panel_id, MakeDockIntent(DockEdge::kBottom));
+                         CommitPanelIntent(panel_id,
+                                           MakeDockIntent(DockEdge::kBottom));
                        }});
-    entries.push_back({"Reset", [this, panel_id] { ResetPanelIntent(panel_id); }});
+    entries.push_back(
+        {"Reset", [this, panel_id] { ResetPanelIntent(panel_id); }});
     OpenMenu(title, entries, mx, my);
   }
 
@@ -1319,7 +1337,8 @@ struct Workbench::Impl {
     if (element == nullptr || element == menu_items_el_) return;
     const auto it = menu_actions_.find(element);
     if (it == menu_actions_.end()) return;
-    std::function<void()> action = it->second;  // copy: CloseMenu clears the map
+    std::function<void()> action =
+        it->second;  // copy: CloseMenu clears the map
     CloseMenu();
     if (action) action();
   }
@@ -1428,8 +1447,7 @@ struct Workbench::Impl {
 
     const float ratio = ui_.dp_scale();
     const int card_w_dp = std::min(area.w, kSheetMaxWidthDp);
-    const int card_w_px =
-        static_cast<int>(std::lround(card_w_dp * ratio));
+    const int card_w_px = static_cast<int>(std::lround(card_w_dp * ratio));
     const std::string box = BoxClassForWidthDp(card_w_dp);
 
     const bool cache_ok =
@@ -1459,22 +1477,21 @@ struct Workbench::Impl {
         return;
       }
       mp->sheet_measured_valid = true;
-      mp->sheet_measured_height_px = std::max(
-          1, static_cast<int>(std::lround(std::ceil(measured))));
+      mp->sheet_measured_height_px =
+          std::max(1, static_cast<int>(std::lround(std::ceil(measured))));
       mp->sheet_measured_width_px = card_w_px;
       mp->sheet_measured_box_class = box;
       mp->sheet_measured_provider = mp->provider;
       mp->sheet_measured_dp_scale = ratio;
     }
 
-    const int measured_dp = static_cast<int>(
-        std::ceil(mp->sheet_measured_height_px / ratio));
+    const int measured_dp =
+        static_cast<int>(std::ceil(mp->sheet_measured_height_px / ratio));
     const int window_h_dp = static_cast<int>(
         std::floor(ui_.render_height() / std::max(0.01f, ratio)));
     const int max_card_h_dp = std::max(
         kSheetHeaderDp,
-        std::min(area.h,
-                 static_cast<int>(std::floor(0.85 * window_h_dp))));
+        std::min(area.h, static_cast<int>(std::floor(0.85 * window_h_dp))));
     const int card_h_dp =
         std::clamp(kSheetHeaderDp + measured_dp, kSheetHeaderDp, max_card_h_dp);
 
@@ -1484,8 +1501,7 @@ struct Workbench::Impl {
     card_dp.x = area.x + (area.w - card_w_dp) / 2;
     card_dp.y = area.y + area.h - card_h_dp;
     const Recti card_px = ToPx(card_dp);
-    const int header_px =
-        static_cast<int>(std::lround(kSheetHeaderDp * ratio));
+    const int header_px = static_cast<int>(std::lround(kSheetHeaderDp * ratio));
     Recti client_px;
     client_px.x = card_px.x;
     client_px.y = card_px.y + header_px;
@@ -1603,8 +1619,8 @@ struct Workbench::Impl {
       RaiseFloat(panel_id);  // no-op for docks; keeps symmetric intent
       BeginDrag(DragState::Kind::kResizeDock, panel_id,
                 event.GetParameter<float>("mouse_x", 0.0f),
-                event.GetParameter<float>("mouse_y", 0.0f),
-                mp->placement.edge, mp->provider->hints, intent_it->second);
+                event.GetParameter<float>("mouse_y", 0.0f), mp->placement.edge,
+                mp->provider->hints, intent_it->second);
     }
   }
 
@@ -1661,8 +1677,8 @@ struct Workbench::Impl {
           const int min_h = d.hints.min_height_dp + kDockStripDp;
           const int max_h =
               d.start_frame.h + std::max(0, d.start_stage.h - kMainMinHDp);
-          const int new_h = std::clamp(
-              d.start_frame.h - dy, min_h, std::max(min_h, max_h));
+          const int new_h =
+              std::clamp(d.start_frame.h - dy, min_h, std::max(min_h, max_h));
           frame.h = new_h;
           frame.y = d.start_frame.y + d.start_frame.h - new_h;
           stage.h = d.start_stage.h - (new_h - d.start_frame.h);
@@ -1670,8 +1686,8 @@ struct Workbench::Impl {
           const int min_w = std::max(d.hints.min_width_dp, 1);
           const int max_w =
               d.start_frame.w + std::max(0, d.start_stage.w - kMainMinWDp);
-          const int new_w = std::clamp(
-              d.start_frame.w + dx, min_w, std::max(min_w, max_w));
+          const int new_w =
+              std::clamp(d.start_frame.w + dx, min_w, std::max(min_w, max_w));
           frame.w = new_w;
           const int delta = new_w - d.start_frame.w;
           stage.x = d.start_stage.x + delta;
@@ -1682,8 +1698,8 @@ struct Workbench::Impl {
           const int min_w = std::max(d.hints.min_width_dp, 1);
           const int max_w =
               d.start_frame.w + std::max(0, d.start_stage.w - kMainMinWDp);
-          const int new_w = std::clamp(
-              d.start_frame.w - dx, min_w, std::max(min_w, max_w));
+          const int new_w =
+              std::clamp(d.start_frame.w - dx, min_w, std::max(min_w, max_w));
           frame.w = new_w;
           const int delta = new_w - d.start_frame.w;
           frame.x = d.start_frame.x - delta;
@@ -1730,37 +1746,34 @@ struct Workbench::Impl {
     if (d.kind == DragState::Kind::kResizeDock) {
       intent.mode = PanelIntent::Mode::kDocked;
       intent.dock_edge = d.dock_edge;
-      intent.dock_size_dp = d.dock_edge == DockEdge::kBottom
-                                ? d.live_frame.h
-                                : d.live_frame.w;
+      intent.dock_size_dp =
+          d.dock_edge == DockEdge::kBottom ? d.live_frame.h : d.live_frame.w;
     } else {
       intent.mode = PanelIntent::Mode::kFloating;
-      const bool left_anchor = (d.live_frame.x + d.live_frame.w / 2) <
-                               (d.area.x + d.area.w / 2);
-      const bool top_anchor = (d.live_frame.y + d.live_frame.h / 2) <
-                              (d.area.y + d.area.h / 2);
+      const bool left_anchor =
+          (d.live_frame.x + d.live_frame.w / 2) < (d.area.x + d.area.w / 2);
+      const bool top_anchor =
+          (d.live_frame.y + d.live_frame.h / 2) < (d.area.y + d.area.h / 2);
       if (top_anchor) {
         intent.anchor = left_anchor ? Anchor::kTopLeft : Anchor::kTopRight;
       } else {
-        intent.anchor = left_anchor ? Anchor::kBottomLeft : Anchor::kBottomRight;
+        intent.anchor =
+            left_anchor ? Anchor::kBottomLeft : Anchor::kBottomRight;
       }
-      intent.dx_dp = left_anchor
-                         ? d.live_frame.x - d.area.x
-                         : (d.area.x + d.area.w) -
-                               (d.live_frame.x + d.live_frame.w);
-      intent.dy_dp = top_anchor
-                         ? d.live_frame.y - d.area.y
-                         : (d.area.y + d.area.h) -
-                               (d.live_frame.y + d.live_frame.h);
+      intent.dx_dp = left_anchor ? d.live_frame.x - d.area.x
+                                 : (d.area.x + d.area.w) -
+                                       (d.live_frame.x + d.live_frame.w);
+      intent.dy_dp = top_anchor ? d.live_frame.y - d.area.y
+                                : (d.area.y + d.area.h) -
+                                      (d.live_frame.y + d.live_frame.h);
       intent.dx_dp = std::max(0, intent.dx_dp);
       intent.dy_dp = std::max(0, intent.dy_dp);
       if (d.kind == DragState::Kind::kResizeFloat) {
         intent.width_dp = d.live_frame.w;
         intent.height_dp = d.live_frame.h;
       } else {
-        intent.width_dp = d.base_intent.width_dp > 0
-                              ? d.base_intent.width_dp
-                              : d.live_frame.w;
+        intent.width_dp = d.base_intent.width_dp > 0 ? d.base_intent.width_dp
+                                                     : d.live_frame.w;
         intent.height_dp = d.base_intent.height_dp;
       }
     }

@@ -1,8 +1,8 @@
 #include "ui/sdl_file_interface.h"
 
+#include <RmlUi/Core/Log.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_iostream.h>
-#include <RmlUi/Core/Log.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -33,8 +33,9 @@ SdlFileInterface::SdlFileInterface() {
 bool SdlFileInterface::IsAbsolutePath(const std::string& path) {
   if (path.empty()) return false;
   if (path[0] == '/' || path[0] == '\\') return true;
-  if (path.size() >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') ||
-                           (path[0] >= 'a' && path[0] <= 'z')) &&
+  if (path.size() >= 3 &&
+      ((path[0] >= 'A' && path[0] <= 'Z') ||
+       (path[0] >= 'a' && path[0] <= 'z')) &&
       path[1] == ':' && (path[2] == '/' || path[2] == '\\')) {
     return true;
   }
@@ -60,7 +61,8 @@ Rml::FileHandle SdlFileInterface::Open(const Rml::String& path) {
     io = SDL_IOFromFile(path.c_str(), "rb");
   }
   if (io == nullptr) {
-    Rml::Log::Message(Rml::Log::LT_WARNING, "SdlFileInterface: could not open %s: %s",
+    Rml::Log::Message(Rml::Log::LT_WARNING,
+                      "SdlFileInterface: could not open %s: %s",
                       resolved.c_str(), SDL_GetError());
     return 0;
   }

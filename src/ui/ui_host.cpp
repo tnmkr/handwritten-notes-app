@@ -1,8 +1,8 @@
 #include "ui/ui_host.h"
 
-#include <SDL3/SDL_log.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Log.h>
+#include <SDL3/SDL_log.h>
 
 #include <algorithm>
 #include <limits>
@@ -70,7 +70,8 @@ UiHost::UiHost(SDL_Window* window, int pixel_width, int pixel_height)
   context_->SetDefaultScrollBehavior(Rml::ScrollBehavior::Smooth, 60.0f);
 
   if (!Rml::LoadFontFace("fonts/LatoLatin-Regular.ttf")) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to load LatoLatin-Regular");
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "Failed to load LatoLatin-Regular");
   }
   if (!Rml::LoadFontFace("fonts/LatoLatin-Bold.ttf")) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to load LatoLatin-Bold");
@@ -162,7 +163,8 @@ bool UiHost::ProcessEvent(SDL_Event& event) {
     case SDL_EVENT_FINGER_MOTION:
     case SDL_EVENT_FINGER_UP:
     case SDL_EVENT_FINGER_CANCELED:
-      // Touch arrives as SDL's synthetic mouse events; ignore raw finger events.
+      // Touch arrives as SDL's synthetic mouse events; ignore raw finger
+      // events.
       return true;
     default:
       break;

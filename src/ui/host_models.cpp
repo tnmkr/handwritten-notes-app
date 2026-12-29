@@ -16,18 +16,18 @@ void BindPenModel(Rml::Context& context, PenService& pen) {
   pen.Subscribe([model](const PenService::State& before,
                         const PenService::State& after) mutable {
     if (before.size != after.size) model.DirtyVariable("size_px");
-    if (before.color_index != after.color_index) model.DirtyVariable("color_index");
+    if (before.color_index != after.color_index)
+      model.DirtyVariable("color_index");
     if (before.tip != after.tip) model.DirtyVariable("tip");
     if (before.pressure_enabled != after.pressure_enabled) {
       model.DirtyVariable("pressure_enabled");
     }
   });
 
-  // Getters project the service; setters (used by data-value="size_px") call the
-  // service, which rebuilds the Ink brush in C++.
+  // Getters project the service; setters (used by data-value="size_px") call
+  // the service, which rebuilds the Ink brush in C++.
   ctor.BindFunc(
-      "size_px",
-      [&pen](Rml::Variant& out) { out = pen.state().size; },
+      "size_px", [&pen](Rml::Variant& out) { out = pen.state().size; },
       [&pen](const Rml::Variant& in) { pen.SetSize(in.Get<int>()); });
   ctor.BindFunc(
       "color_index",
@@ -47,11 +47,10 @@ void BindPenModel(Rml::Context& context, PenService& pen) {
       });
 
   // Standard controllers usable by any document with data-model="pen".
-  ctor.BindEventCallback(
-      "select_tip",
-      [&pen](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
-        if (!args.empty()) pen.SetTip(static_cast<PenTip>(args[0].Get<int>()));
-      });
+  ctor.BindEventCallback("select_tip", [&pen](Rml::DataModelHandle, Rml::Event&,
+                                              const Rml::VariantList& args) {
+    if (!args.empty()) pen.SetTip(static_cast<PenTip>(args[0].Get<int>()));
+  });
   ctor.BindEventCallback(
       "select_color",
       [&pen](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {

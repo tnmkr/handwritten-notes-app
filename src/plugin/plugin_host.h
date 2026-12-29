@@ -1,11 +1,10 @@
 #pragma once
 
-#include <sol/sol.hpp>
-
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <sol/sol.hpp>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -74,8 +73,9 @@ class PluginHost {
                           const std::string& title, const std::string& icon,
                           sol::protected_function fn);
   // Runs a Lua callable inside a protected call, accounting budget and time.
-  bool InvokeProtected(Plugin& plugin, const std::string& what,
-                       const std::function<sol::protected_function_result()>& call);
+  bool InvokeProtected(
+      Plugin& plugin, const std::string& what,
+      const std::function<sol::protected_function_result()>& call);
 
   static const char* ApiVersion();
 

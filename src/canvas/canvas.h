@@ -81,8 +81,7 @@ class Canvas {
   ink::StrokeInput MakePenInput(float window_x, float window_y,
                                 ink::Duration32 elapsed_time,
                                 float pressure) const;
-  void AppendInput(ink::StrokeInputBatch& batch,
-                   const ink::StrokeInput& input);
+  void AppendInput(ink::StrokeInputBatch& batch, const ink::StrokeInput& input);
   void BeginStroke(ActiveInput input, const ink::Brush& brush, float x, float y,
                    Uint64 timestamp_ns, float pressure);
   void AddPoint(ActiveInput input, float x, float y, Uint64 timestamp_ns,

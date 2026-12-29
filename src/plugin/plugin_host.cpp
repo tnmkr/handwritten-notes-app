@@ -1,12 +1,12 @@
 #include "plugin/plugin_host.h"
 
 #include <SDL3/SDL_log.h>
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
 #include <utility>
@@ -82,7 +82,8 @@ bool ParseManifest(const std::string& text, bool expect_bundled, Manifest& out,
     }
     m.ui_api = root["ui_api"].get<int>();
     if (m.ui_api != 1) {
-      error = "unsupported ui_api version " + std::to_string(m.ui_api) + " (expected 1)";
+      error = "unsupported ui_api version " + std::to_string(m.ui_api) +
+              " (expected 1)";
       return false;
     }
     m.bundled = root.value("bundled", false);
@@ -99,7 +100,8 @@ bool ParseManifest(const std::string& text, bool expect_bundled, Manifest& out,
       return false;
     }
     if (!NormalizeRelative(root["entry"].get<std::string>(), m.entry)) {
-      error = "manifest.entry must be a relative path inside the plugin directory";
+      error =
+          "manifest.entry must be a relative path inside the plugin directory";
       return false;
     }
     if (const auto it = root.find("provides"); it != root.end()) {
@@ -189,11 +191,12 @@ bool PluginHost::HasPermission(const Plugin& plugin,
 }
 
 bool PluginHost::ResolvePluginPath(const Plugin& plugin,
-                                   const std::string& relative, std::string& out,
-                                   std::string* error) const {
+                                   const std::string& relative,
+                                   std::string& out, std::string* error) const {
   std::string normalized;
   if (!NormalizeRelative(relative, normalized)) {
-    if (error) *error = "path must stay inside the plugin directory: " + relative;
+    if (error)
+      *error = "path must stay inside the plugin directory: " + relative;
     return false;
   }
   if (plugin.bundled) {
@@ -244,8 +247,8 @@ bool PluginHost::ExecuteBundledChunk(Plugin& plugin,
 
   lua_pushcfunction(L, &LuaTraceback);
   const std::string chunk_id = "@" + chunk_name;
-  const int load_status = luaL_loadbufferx(
-      L, source.data(), source.size(), chunk_id.c_str(), "t");
+  const int load_status =
+      luaL_loadbufferx(L, source.data(), source.size(), chunk_id.c_str(), "t");
   if (load_status != LUA_OK) {
     const char* message = lua_tostring(L, -1);
     error_text = message != nullptr ? message : "failed to load chunk";
@@ -469,14 +472,13 @@ bool PluginHost::LoadDir(const std::filesystem::path& dir_in) {
                  "[plugin] %s: invalid entry path", manifest.id.c_str());
     return false;
   }
-  const std::filesystem::path entry_path = dir / std::filesystem::path(entry_rel);
+  const std::filesystem::path entry_path =
+      dir / std::filesystem::path(entry_rel);
   const std::string entry_string = entry_path.generic_string();
-  const bool ok = InvokeProtected(
-      *plugin, "load " + entry_string,
-      [&]() {
-        return plugin->lua->safe_script_file(entry_string,
-                                             sol::script_pass_on_error);
-      });
+  const bool ok = InvokeProtected(*plugin, "load " + entry_string, [&]() {
+    return plugin->lua->safe_script_file(entry_string,
+                                         sol::script_pass_on_error);
+  });
   if (!ok) {
     plugin->unloaded = true;
     workbench_.UnregisterPlugin(manifest.id);

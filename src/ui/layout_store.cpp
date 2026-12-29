@@ -56,9 +56,12 @@ DockEdge ParseDockEdge(const std::string& s, DockEdge fallback) {
 
 const char* DockEdgeName(DockEdge edge) {
   switch (edge) {
-    case DockEdge::kLeft: return "left";
-    case DockEdge::kRight: return "right";
-    case DockEdge::kBottom: return "bottom";
+    case DockEdge::kLeft:
+      return "left";
+    case DockEdge::kRight:
+      return "right";
+    case DockEdge::kBottom:
+      return "bottom";
   }
   return "bottom";
 }
@@ -68,8 +71,8 @@ Anchor ParseAnchor(const std::string& s, Anchor fallback) {
   normalized.reserve(s.size());
   for (char c : s) {
     if (c == '_' || c == '-' || c == ' ') continue;
-    normalized.push_back(static_cast<char>(
-        (c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c));
+    normalized.push_back(
+        static_cast<char>((c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c));
   }
   if (normalized == "topleft") return Anchor::kTopLeft;
   if (normalized == "topright") return Anchor::kTopRight;
@@ -80,10 +83,14 @@ Anchor ParseAnchor(const std::string& s, Anchor fallback) {
 
 const char* AnchorName(Anchor anchor) {
   switch (anchor) {
-    case Anchor::kTopLeft: return "top_left";
-    case Anchor::kTopRight: return "top_right";
-    case Anchor::kBottomLeft: return "bottom_left";
-    case Anchor::kBottomRight: return "bottom_right";
+    case Anchor::kTopLeft:
+      return "top_left";
+    case Anchor::kTopRight:
+      return "top_right";
+    case Anchor::kBottomLeft:
+      return "bottom_left";
+    case Anchor::kBottomRight:
+      return "bottom_right";
   }
   return "bottom_right";
 }
@@ -107,9 +114,15 @@ std::string SerializeLayout(const WorkspaceLayout& layout) {
   for (const auto& [id, intent] : layout.panels) {
     json p = json::object();
     switch (intent.mode) {
-      case PanelIntent::Mode::kHidden: p["mode"] = "hidden"; break;
-      case PanelIntent::Mode::kDocked: p["mode"] = "docked"; break;
-      case PanelIntent::Mode::kFloating: p["mode"] = "floating"; break;
+      case PanelIntent::Mode::kHidden:
+        p["mode"] = "hidden";
+        break;
+      case PanelIntent::Mode::kDocked:
+        p["mode"] = "docked";
+        break;
+      case PanelIntent::Mode::kFloating:
+        p["mode"] = "floating";
+        break;
     }
     p["dock_edge"] = DockEdgeName(intent.dock_edge);
     p["dock_size_dp"] = std::max(0, intent.dock_size_dp);
@@ -154,7 +167,8 @@ bool ParseLayout(const std::string& json_text, WorkspaceLayout& out,
   WorkspaceLayout parsed;
   parsed.version = 1;
   parsed.screen = "editor";
-  if (const auto it = root.find("screen"); it != root.end() && it->is_string()) {
+  if (const auto it = root.find("screen");
+      it != root.end() && it->is_string()) {
     const std::string screen = it->get<std::string>();
     if (!screen.empty() && screen.size() <= 128) parsed.screen = screen;
   }
@@ -178,15 +192,15 @@ bool ParseLayout(const std::string& json_text, WorkspaceLayout& out,
       }
       if (const auto it = value.find("dock_edge");
           it != value.end() && it->is_string()) {
-        intent.dock_edge = ParseDockEdge(it->get<std::string>(),
-                                         DockEdge::kBottom);
+        intent.dock_edge =
+            ParseDockEdge(it->get<std::string>(), DockEdge::kBottom);
       }
       intent.dock_size_dp =
           ClampInt(ReadInt(value, "dock_size_dp", 0), 0, kMaxStoredDp);
       if (const auto it = value.find("anchor");
           it != value.end() && it->is_string()) {
-        intent.anchor = ParseAnchor(it->get<std::string>(),
-                                    Anchor::kBottomRight);
+        intent.anchor =
+            ParseAnchor(it->get<std::string>(), Anchor::kBottomRight);
       }
       intent.dx_dp = ClampInt(ReadInt(value, "dx_dp", 12), 0, kMaxStoredDp);
       intent.dy_dp = ClampInt(ReadInt(value, "dy_dp", 12), 0, kMaxStoredDp);

@@ -1,9 +1,9 @@
 #pragma once
 
-#include <SDL3/SDL.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Types.h>
+#include <SDL3/SDL.h>
 
 #include <functional>
 #include <memory>

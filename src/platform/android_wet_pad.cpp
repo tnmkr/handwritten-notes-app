@@ -2,6 +2,10 @@
 
 #ifdef __ANDROID__
 
+#include <GLES3/gl3.h>
+#include <SDL3/SDL_log.h>
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_timer.h>
 #include <android/api-level.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
@@ -11,8 +15,6 @@
 #include <egl/eglext.h>
 #include <jni.h>
 #include <time.h>
-
-#include <GLES3/gl3.h>
 
 #include <algorithm>
 #include <atomic>
@@ -26,10 +28,6 @@
 #include <optional>
 #include <thread>
 #include <vector>
-
-#include <SDL3/SDL_log.h>
-#include <SDL3/SDL_stdinc.h>
-#include <SDL3/SDL_timer.h>
 
 #include "ink/brush/stock_brushes.h"
 #include "ink/color/color.h"
@@ -123,8 +121,8 @@ struct SurfaceApi {
   SurfaceApi() {
     void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
     if (lib == nullptr) return;
-    from_java = reinterpret_cast<FromJavaFn>(
-        dlsym(lib, "ASurfaceControl_fromJava"));
+    from_java =
+        reinterpret_cast<FromJavaFn>(dlsym(lib, "ASurfaceControl_fromJava"));
     tx_create =
         reinterpret_cast<TxCreateFn>(dlsym(lib, "ASurfaceTransaction_create"));
     tx_set_visibility = reinterpret_cast<TxSetVisibilityFn>(
@@ -152,8 +150,8 @@ constexpr std::chrono::milliseconds kHideDelay{20};
 constexpr std::chrono::milliseconds kAnimStep{8};
 
 ink::Duration32 DurationFromNs(std::uint64_t ns) {
-  return ink::Duration32::Seconds(static_cast<float>(
-      static_cast<double>(ns) / 1'000'000'000.0));
+  return ink::Duration32::Seconds(
+      static_cast<float>(static_cast<double>(ns) / 1'000'000'000.0));
 }
 
 float ClampPressure(float p) {
@@ -218,8 +216,8 @@ struct PadWorker {
     g_ready.store(false);
   }
 
-  void OnSurface(ANativeWindow* new_window, ASurfaceControl* new_control,
-                 int w, int h, std::uint64_t gen) {
+  void OnSurface(ANativeWindow* new_window, ASurfaceControl* new_control, int w,
+                 int h, std::uint64_t gen) {
     DestroyEgl();
     if (window != nullptr) {
       ANativeWindow_release(window);
@@ -301,9 +299,11 @@ struct PadWorker {
 
     using ink::rendering::opengl::OpenGlRenderer;
     OpenGlRenderer::Options options = OpenGlRenderer::DefaultOptions();
-    options.sample_count = std::nullopt;  // shader AA (front buffer is not MSAA)
+    options.sample_count =
+        std::nullopt;  // shader AA (front buffer is not MSAA)
     options.has_stencil_buffer = true;
-    options.get_proc_address = nullptr;  // Ink's default dlsym/eglGetProcAddress
+    options.get_proc_address =
+        nullptr;  // Ink's default dlsym/eglGetProcAddress
     absl::StatusOr<OpenGlRenderer> created =
         OpenGlRenderer::Create(/*texture_store=*/nullptr, options);
     if (!created.ok()) {
@@ -350,9 +350,9 @@ struct PadWorker {
 
   void Prewarm() {
     if (!renderer.has_value() || width <= 0 || height <= 0) return;
-    auto brush_status = ink::Brush::Create(ink::stock_brushes::PressurePen(),
-                                           ink::Color::FromUint8(30, 30, 30, 255),
-                                           8.0f, 0.25f);
+    auto brush_status =
+        ink::Brush::Create(ink::stock_brushes::PressurePen(),
+                           ink::Color::FromUint8(30, 30, 30, 255), 8.0f, 0.25f);
     if (!brush_status.ok()) return;
     ink::InProgressStroke warm;
     warm.Start(*brush_status);
@@ -361,7 +361,8 @@ struct PadWorker {
       ink::StrokeInput input;
       input.tool_type = ink::StrokeInput::ToolType::kStylus;
       input.position = {2.0f + 2.0f * static_cast<float>(i), 2.0f};
-      input.elapsed_time = ink::Duration32::Millis(8.0f * static_cast<float>(i));
+      input.elapsed_time =
+          ink::Duration32::Millis(8.0f * static_cast<float>(i));
       input.pressure = 0.5f;
       if (!inputs.Append(input).ok()) return;
     }
@@ -616,8 +617,7 @@ struct PadWorker {
       const absl::Status st = stroke.UpdateShape(shape_time);
       if (!st.ok()) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "[wetpad] UpdateShape failed: %s",
-                     st.ToString().c_str());
+                     "[wetpad] UpdateShape failed: %s", st.ToString().c_str());
         FailSession();
         return;
       }
@@ -671,8 +671,10 @@ struct PadWorker {
     const float bottom = r.YMax() + static_cast<float>(stage.y);
     int x0 = std::max(stage.x, static_cast<int>(std::floor(left)) - 2);
     int y0 = std::max(stage.y, static_cast<int>(std::floor(top)) - 2);
-    int x1 = std::min(stage.x + stage.w, static_cast<int>(std::ceil(right)) + 2);
-    int y1 = std::min(stage.y + stage.h, static_cast<int>(std::ceil(bottom)) + 2);
+    int x1 =
+        std::min(stage.x + stage.w, static_cast<int>(std::ceil(right)) + 2);
+    int y1 =
+        std::min(stage.y + stage.h, static_cast<int>(std::ceil(bottom)) + 2);
     x0 = std::max(x0, 0);
     y0 = std::max(y0, 0);
     x1 = std::min(x1, width);
@@ -731,107 +733,107 @@ void EnsureThread() {
 }
 
 void PadWorker::Run() {
-    for (;;) {
-      std::uint64_t version_at_top = 0;
-      bool quit = false;
-      bool do_surface = false;
-      ANativeWindow* new_window = nullptr;
-      ASurfaceControl* new_control = nullptr;
-      int new_w = 0, new_h = 0;
-      std::uint64_t new_gen = 0;
-      bool do_abort = false;
-      std::deque<Shared::BeginCmd> begins;
-      bool do_detach = false;
-      {
-        std::unique_lock<std::mutex> lock(S().mu);
-        version_at_top = S().version;
-        quit = S().quit;
-        if (!quit) {
-          if (S().pending_surface_gen != 0 &&
-              S().pending_surface_gen != handled_surface_gen) {
-            do_surface = true;
-            new_gen = S().pending_surface_gen;
-            new_window = S().pending_window;
-            new_control = S().pending_control;
-            new_w = S().pending_w;
-            new_h = S().pending_h;
-            S().pending_surface_gen = 0;
-            S().pending_window = nullptr;
-            S().pending_control = nullptr;
-          }
-          if (S().abort_gen != abort_gen) {
-            abort_gen = S().abort_gen;
-            S().begins.clear();
-            S().detach_requested = false;
-            do_abort = true;
-          } else {
-            if (!S().begins.empty()) begins.swap(S().begins);
-            do_detach = S().detach_requested;
-            S().detach_requested = false;
-          }
-        }
-      }
-      if (quit) break;
-
-      if (do_surface) {
-        handled_surface_gen = new_gen;
-        OnSurface(new_window, new_control, new_w, new_h, new_gen);
-        continue;
-      }
-      if (do_abort) {
-        g_failed.store(false);
-        AbortSession(/*clear_after=*/true);
-        continue;
-      }
-      for (const Shared::BeginCmd& cmd : begins) Begin(cmd);
-      if (do_detach) Detach();
-
-      // Process queued samples while a stroke is active.
-      if (active) {
-        sample_buf.clear();
-        bool lost = false;
-        if (ReadPenSamplesFrom(&cursor, 256, &sample_buf, &lost)) {
-          ProcessSamples(sample_buf);
-        } else if (lost) {
-          SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                       "[wetpad] sample log overrun; falling back");
-          FailSession();
-        } else {
-          AnimateIfDue();
-        }
-      }
-
-      const auto now = std::chrono::steady_clock::now();
-      if (finished && hide_due && now >= hide_deadline) {
-        HideNow(/*clear_after=*/true);
-        finished = false;
-        hide_due = false;
-        want_hide = false;
-        active = false;
-      }
-
-      // Wait until the shared state changes or the next local deadline.
-      bool has_deadline = false;
-      std::chrono::steady_clock::time_point deadline;
-      if (finished && hide_due) {
-        has_deadline = true;
-        deadline = hide_deadline;
-      } else if (active && !finished && stroke.ChangesWithTime() &&
-                 stroke.NeedsUpdate()) {
-        has_deadline = true;
-        deadline = next_anim;
-      }
+  for (;;) {
+    std::uint64_t version_at_top = 0;
+    bool quit = false;
+    bool do_surface = false;
+    ANativeWindow* new_window = nullptr;
+    ASurfaceControl* new_control = nullptr;
+    int new_w = 0, new_h = 0;
+    std::uint64_t new_gen = 0;
+    bool do_abort = false;
+    std::deque<Shared::BeginCmd> begins;
+    bool do_detach = false;
+    {
       std::unique_lock<std::mutex> lock(S().mu);
-      if (S().version != version_at_top) continue;
-      auto changed = [&] { return S().version != version_at_top; };
-      if (has_deadline) {
-        if (deadline <= std::chrono::steady_clock::now()) continue;
-        S().cv.wait_until(lock, deadline, changed);
-      } else {
-        S().cv.wait(lock, changed);
+      version_at_top = S().version;
+      quit = S().quit;
+      if (!quit) {
+        if (S().pending_surface_gen != 0 &&
+            S().pending_surface_gen != handled_surface_gen) {
+          do_surface = true;
+          new_gen = S().pending_surface_gen;
+          new_window = S().pending_window;
+          new_control = S().pending_control;
+          new_w = S().pending_w;
+          new_h = S().pending_h;
+          S().pending_surface_gen = 0;
+          S().pending_window = nullptr;
+          S().pending_control = nullptr;
+        }
+        if (S().abort_gen != abort_gen) {
+          abort_gen = S().abort_gen;
+          S().begins.clear();
+          S().detach_requested = false;
+          do_abort = true;
+        } else {
+          if (!S().begins.empty()) begins.swap(S().begins);
+          do_detach = S().detach_requested;
+          S().detach_requested = false;
+        }
       }
     }
-    Cleanup();
+    if (quit) break;
+
+    if (do_surface) {
+      handled_surface_gen = new_gen;
+      OnSurface(new_window, new_control, new_w, new_h, new_gen);
+      continue;
+    }
+    if (do_abort) {
+      g_failed.store(false);
+      AbortSession(/*clear_after=*/true);
+      continue;
+    }
+    for (const Shared::BeginCmd& cmd : begins) Begin(cmd);
+    if (do_detach) Detach();
+
+    // Process queued samples while a stroke is active.
+    if (active) {
+      sample_buf.clear();
+      bool lost = false;
+      if (ReadPenSamplesFrom(&cursor, 256, &sample_buf, &lost)) {
+        ProcessSamples(sample_buf);
+      } else if (lost) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "[wetpad] sample log overrun; falling back");
+        FailSession();
+      } else {
+        AnimateIfDue();
+      }
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (finished && hide_due && now >= hide_deadline) {
+      HideNow(/*clear_after=*/true);
+      finished = false;
+      hide_due = false;
+      want_hide = false;
+      active = false;
+    }
+
+    // Wait until the shared state changes or the next local deadline.
+    bool has_deadline = false;
+    std::chrono::steady_clock::time_point deadline;
+    if (finished && hide_due) {
+      has_deadline = true;
+      deadline = hide_deadline;
+    } else if (active && !finished && stroke.ChangesWithTime() &&
+               stroke.NeedsUpdate()) {
+      has_deadline = true;
+      deadline = next_anim;
+    }
+    std::unique_lock<std::mutex> lock(S().mu);
+    if (S().version != version_at_top) continue;
+    auto changed = [&] { return S().version != version_at_top; };
+    if (has_deadline) {
+      if (deadline <= std::chrono::steady_clock::now()) continue;
+      S().cv.wait_until(lock, deadline, changed);
+    } else {
+      S().cv.wait(lock, changed);
+    }
+  }
+  Cleanup();
 }
 
 }  // namespace
@@ -949,7 +951,8 @@ Java_com_example_handwrittennotes_NotesActivity_nativeWetPadSurface(
       static bool logged = false;
       if (!logged) {
         logged = true;
-        SDL_Log("[wetpad] SurfaceControl NDK API unavailable; wet pad disabled");
+        SDL_Log(
+            "[wetpad] SurfaceControl NDK API unavailable; wet pad disabled");
       }
       return;
     }

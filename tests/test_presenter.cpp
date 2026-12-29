@@ -1,8 +1,7 @@
-#include "ui/presenter.h"
-
 #include <initializer_list>
 
 #include "test_harness.h"
+#include "ui/presenter.h"
 
 namespace {
 
@@ -133,8 +132,8 @@ TEST(PresenterSideDockCollapsesWhenCanvasWouldBeNarrowerThanMainMin) {
 TEST(PresenterSideDockPreferredClampedToHintsAndAutoMax) {
   PanelHints wide_pref;
   wide_pref.preferred_width_dp = 500;
-  auto res = Present({DockSide("pen", DockEdge::kLeft, 0, wide_pref)},
-                     kTablet, 44);
+  auto res =
+      Present({DockSide("pen", DockEdge::kLeft, 0, wide_pref)}, kTablet, 44);
   CHECK(res.placements[0].frame.w == 320);  // auto max
 
   PanelHints tiny_pref;
@@ -147,7 +146,8 @@ TEST(PresenterSideDockPreferredClampedToHintsAndAutoMax) {
 TEST(PresenterSideDockExplicitTooLargeBecomesChipUntilWindowGrows) {
   auto res = Present({DockSide("pen", DockEdge::kRight, 999)}, kTablet, 44);
   CHECK(res.placements[0].kind == PresentationKind::kChip);
-  res = Present({DockSide("pen", DockEdge::kRight, 999)}, {0, 0, 1319, 800}, 44);
+  res =
+      Present({DockSide("pen", DockEdge::kRight, 999)}, {0, 0, 1319, 800}, 44);
   CHECK(res.placements[0].kind == PresentationKind::kDocked);
   CHECK(res.placements[0].frame.w == 999);
   CHECK(res.stage.w == 320);
@@ -165,10 +165,10 @@ TEST(PresenterUsesUsableInsets) {
 }
 
 TEST(PresenterMultipleDocksOrderAndStage) {
-  const auto res = Present(
-      {DockSide("a", DockEdge::kRight, 260), DockSide("b", DockEdge::kLeft, 240),
-       DockBottom("c", 0, 150)},
-      kTablet, 44);
+  const auto res =
+      Present({DockSide("a", DockEdge::kRight, 260),
+               DockSide("b", DockEdge::kLeft, 240), DockBottom("c", 0, 150)},
+              kTablet, 44);
   CHECK(Same(res.placements[0].frame, {1020, 44, 260, 756}));
   CHECK(Same(res.placements[1].frame, {0, 44, 240, 756}));
   CHECK(Same(res.placements[2].frame, {240, 622, 780, 178}));
@@ -219,8 +219,9 @@ TEST(PresenterFloatClampsToMinSizes) {
   PanelHints hints;
   hints.min_width_dp = 100;
   hints.min_height_dp = 60;
-  const auto res = Present({Float("pen", 50, 20, 0, Anchor::kTopRight, 12, 12, hints)},
-                           kPortrait, 44);
+  const auto res =
+      Present({Float("pen", 50, 20, 0, Anchor::kTopRight, 12, 12, hints)},
+              kPortrait, 44);
   const Placement& p = res.placements[0];
   CHECK(p.kind == PresentationKind::kFloating);
   CHECK(p.frame.w == kMinFloatWDp);

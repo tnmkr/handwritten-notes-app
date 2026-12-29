@@ -18,7 +18,8 @@ DpRect PlaceFromAnchor(Anchor anchor, int dx, int dy, int w, int h,
                        const DpRect& area) {
   dx = std::max(0, dx);
   dy = std::max(0, dy);
-  const bool right = anchor == Anchor::kTopRight || anchor == Anchor::kBottomRight;
+  const bool right =
+      anchor == Anchor::kTopRight || anchor == Anchor::kBottomRight;
   const bool bottom =
       anchor == Anchor::kBottomLeft || anchor == Anchor::kBottomRight;
   DpRect frame;
@@ -75,7 +76,8 @@ PresentResult Present(const std::vector<PanelRequest>& panels, DpRect usable,
         const int auto_width =
             std::clamp(hints.preferred_width_dp, auto_min, auto_max);
         int width = intent.dock_size_dp > 0 ? intent.dock_size_dp : auto_width;
-        width = std::clamp(width, hints.min_width_dp, std::max(stage.w, hints.min_width_dp));
+        width = std::clamp(width, hints.min_width_dp,
+                           std::max(stage.w, hints.min_width_dp));
 
         if (width > 0 && width >= hints.min_width_dp &&
             stage.w - width >= kMainMinWDp) {
@@ -114,8 +116,7 @@ PresentResult Present(const std::vector<PanelRequest>& panels, DpRect usable,
       }
 
       if (height_known && total_h > 0 && total_h <= stage.h &&
-          stage.h - total_h >= kMainMinHDp &&
-          total_h >= min_total_h) {
+          stage.h - total_h >= kMainMinHDp && total_h >= min_total_h) {
         out.kind = PresentationKind::kDocked;
         out.edge = DockEdge::kBottom;
         out.frame = {stage.x, stage.y + stage.h - total_h, stage.w, total_h};

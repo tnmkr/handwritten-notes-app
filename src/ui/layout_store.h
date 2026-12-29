@@ -11,8 +11,9 @@
 struct WorkspaceLayout {
   int version = 1;
   std::string screen = "editor";
-  std::unordered_map<std::string, PanelIntent> panels;   // panel id -> intent
-  std::unordered_map<std::string, std::string> provider; // panel id -> plugin id
+  std::unordered_map<std::string, PanelIntent> panels;  // panel id -> intent
+  std::unordered_map<std::string, std::string>
+      provider;  // panel id -> plugin id
 };
 
 // <SDL_GetPrefPath("handwritten-notes", "notes")>/layout.json
@@ -28,4 +29,5 @@ bool LoadLayoutFile(const std::filesystem::path& path, WorkspaceLayout& out,
                     std::string* error = nullptr);
 // Writes atomically (temp file + rename) where supported.
 bool SaveLayoutFile(const std::filesystem::path& path,
-                    const WorkspaceLayout& layout, std::string* error = nullptr);
+                    const WorkspaceLayout& layout,
+                    std::string* error = nullptr);

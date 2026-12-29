@@ -1,8 +1,7 @@
-#include "app/pen_service.h"
-
 #include <cmath>
 #include <vector>
 
+#include "app/pen_service.h"
 #include "ink/brush/stock_brushes.h"
 #include "ink/color/color.h"
 #include "test_harness.h"

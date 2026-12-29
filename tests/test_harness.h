@@ -43,16 +43,16 @@ inline int RunAll() {
 
 }  // namespace test_harness
 
-#define TEST(name)                                                    \
-  static void name();                                                 \
+#define TEST(name)                                                     \
+  static void name();                                                  \
   static ::test_harness::Registrar test_registrar_##name(#name, name); \
   static void name()
 
-#define CHECK(cond)                                                          \
-  do {                                                                       \
-    if (!(cond)) {                                                           \
-      std::fprintf(stderr, "  check failed at %s:%d: %s\n", __FILE__,       \
-                   __LINE__, #cond);                                         \
-      ++::test_harness::Failures();                                          \
-    }                                                                        \
+#define CHECK(cond)                                                   \
+  do {                                                                \
+    if (!(cond)) {                                                    \
+      std::fprintf(stderr, "  check failed at %s:%d: %s\n", __FILE__, \
+                   __LINE__, #cond);                                  \
+      ++::test_harness::Failures();                                   \
+    }                                                                 \
   } while (0)

@@ -43,15 +43,15 @@ struct PanelRequest {
 struct Placement {
   PresentationKind kind = PresentationKind::kHidden;
   DockEdge edge = DockEdge::kBottom;  // valid when kind == kDocked
-  DpRect frame;                       // container frame incl. chrome (window dp)
-  DpRect client;                      // panel document box inside frame
-  bool needs_measure = false;         // auto height still unknown/stale
-  int measure_width_dp = 0;           // container width to lay out for measuring
+  DpRect frame;                // container frame incl. chrome (window dp)
+  DpRect client;               // panel document box inside frame
+  bool needs_measure = false;  // auto height still unknown/stale
+  int measure_width_dp = 0;    // container width to lay out for measuring
 };
 
 struct PresentResult {
   std::vector<Placement> placements;  // same order as requests
-  DpRect stage;                       // canvas stage after real docks (window dp)
+  DpRect stage;  // canvas stage after real docks (window dp)
 };
 
 // Chrome/layout constants (dp), workbench-owned.

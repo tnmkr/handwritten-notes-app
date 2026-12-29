@@ -1,8 +1,7 @@
-#include "ui/layout_store.h"
-
 #include <nlohmann/json.hpp>
 
 #include "test_harness.h"
+#include "ui/layout_store.h"
 
 TEST(LayoutStoreRoundTrip) {
   WorkspaceLayout layout;

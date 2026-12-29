@@ -47,8 +47,8 @@ template <typename Fn>
 bool LoadGlFn(const char* name, Fn* out) {
   *out = reinterpret_cast<Fn>(LoadGlProc(name));
   if (*out == nullptr) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Could not load GL function: %s", name);
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not load GL function: %s",
+                 name);
     return false;
   }
   return true;
@@ -76,9 +76,8 @@ struct GlContext {
 // Desktop targets OpenGL 4.3 core only; Android targets GLES 3.2 (RmlUi's GL3
 // renderer compiles its shaders as `#version 320 es` on Android).
 GlContext CreateGlContext() {
-  constexpr SDL_WindowFlags kWindowFlags = SDL_WINDOW_OPENGL |
-                                           SDL_WINDOW_RESIZABLE |
-                                           SDL_WINDOW_HIGH_PIXEL_DENSITY;
+  constexpr SDL_WindowFlags kWindowFlags =
+      SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
   SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
@@ -217,8 +216,8 @@ double NsToMs(Uint64 ns) { return static_cast<double>(ns) / 1e6; }
 
 double Percentile(std::vector<double> values, double fraction) {
   if (values.empty()) return 0.0;
-  const size_t idx = static_cast<size_t>(
-      fraction * static_cast<double>(values.size() - 1));
+  const size_t idx =
+      static_cast<size_t>(fraction * static_cast<double>(values.size() - 1));
   std::nth_element(values.begin(), values.begin() + idx, values.end());
   return values[idx];
 }
@@ -231,7 +230,7 @@ struct FramePerf {
   double swap_ms = 0.0;
   int strokes = 0;
   double poll_ms = 0.0;
-  double present_ms = 0.0;  // poll done -> swap returned
+  double present_ms = 0.0;         // poll done -> swap returned
   double input_latency_ms = -1.0;  // < 0: no pointer/pen input this frame
   double pen_wait_ms = 0.0;        // max pen wait this frame (0 = no pen event)
   int pen_events = 0;
@@ -335,10 +334,10 @@ class PerfWindow {
         frames_, NsToMs(now_ns - start_ns_) / 1000.0, idle_waits_, pen_events_,
         sum_update_ / n, max_update_, sum_render_ / n, max_render_,
         sum_canvas_ / n, max_canvas_, sum_composite_ / n, max_composite_,
-        sum_poll_ / n, max_poll_, sum_swap_ / n, max_swap_,
-        sum_present_ / n, max_present_,
-        Percentile(input_latency_ms_, 0.50), Percentile(input_latency_ms_, 0.95),
-        Percentile(pen_wait_ms_, 0.50), Percentile(pen_wait_ms_, 0.95),
+        sum_poll_ / n, max_poll_, sum_swap_ / n, max_swap_, sum_present_ / n,
+        max_present_, Percentile(input_latency_ms_, 0.50),
+        Percentile(input_latency_ms_, 0.95), Percentile(pen_wait_ms_, 0.50),
+        Percentile(pen_wait_ms_, 0.95),
         static_cast<unsigned long long>(lua - last_lua_calls_),
         static_cast<unsigned long long>(lua), lua_ms - last_lua_ms_,
         static_cast<unsigned long long>(presenter_runs - last_presenter_runs_),
@@ -462,7 +461,8 @@ int main(int argc, char* argv[]) {
     SDL_GetWindowSizeInPixels(glc.window, &pixel_w, &pixel_h);
     UiHost ui(glc.window, pixel_w, pixel_h);
     if (!ui.ok()) {
-      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "UI host failed to initialise");
+      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                   "UI host failed to initialise");
       exit_code = 1;
     } else {
       Workbench workbench(ui, pen);
@@ -491,17 +491,17 @@ int main(int argc, char* argv[]) {
 
 #ifdef __ANDROID__
       platform::android::WetPadInit();
-      SDL_Log("Wet pad: %s",
-              options.wet_pad
-                  ? "on (front-buffered overlay when available)"
-                  : "off");
+      SDL_Log("Wet pad: %s", options.wet_pad
+                                 ? "on (front-buffered overlay when available)"
+                                 : "off");
       if (options.unbuffered_pen) {
         SDL_Log("Unbuffered stylus dispatch: on for all canvas strokes");
       }
 #endif
 
-      SDL_Log("Controls: draw with mouse/finger/pen; use panel chrome for "
-              "placement; C clears; Esc closes menu/sheet or quits.");
+      SDL_Log(
+          "Controls: draw with mouse/finger/pen; use panel chrome for "
+          "placement; C clears; Esc closes menu/sheet or quits.");
 
       using Clock = std::chrono::steady_clock;
       auto ms_since = [](Clock::time_point a, Clock::time_point b) {
@@ -518,15 +518,16 @@ int main(int argc, char* argv[]) {
       // Event-driven scheduling: the loop sleeps in SDL_WaitEventTimeout when
       // nothing changed and only presents a frame on input, an active stroke
       // that still needs shape updates, or RmlUi's next animation deadline.
-      bool ui_dirty = true;        // workbench.Update() + RmlUi update/render
-      bool frame_dirty = true;     // at least one present is needed
+      bool ui_dirty = true;         // workbench.Update() + RmlUi update/render
+      bool frame_dirty = true;      // at least one present is needed
       bool ui_layer_valid = false;  // cached UI layer matches current UI state
       Uint64 ui_deadline_ns = kNoDeadline;
 
 #ifdef __ANDROID__
       // Wet-pad state shared by the event routing and the frame loop.
-      bool pad_owned_stroke = false;    // pad is showing the active stroke
-      bool pad_commit_pending = false;  // main frame committing it not swapped yet
+      bool pad_owned_stroke = false;  // pad is showing the active stroke
+      bool pad_commit_pending =
+          false;  // main frame committing it not swapped yet
       bool unbuffered_on = false;
       Recti pad_stage{};
       const auto set_unbuffered = [&](bool on) {
@@ -553,100 +554,102 @@ int main(int argc, char* argv[]) {
         Uint64 oldest_input_ts = 0;
 
 #ifdef __ANDROID__
-        const auto route_pen_sample = [&](const platform::android::PenSample& s) {
-          using Phase = platform::android::PenPhase;
-          switch (s.phase) {
-            case Phase::kHoverEnter:
-            case Phase::kHoverExit:
-              break;
-            case Phase::kHoverMove:
-              ui.SendSyntheticMouse(s.x, s.y, SDL_EVENT_MOUSE_MOTION);
-              ui_dirty = true;
-              frame_dirty = true;
-              break;
-            case Phase::kDown: {
-              pen_pressure = ClampPressure(s.pressure);
-              ui_dirty = true;
-              frame_dirty = true;
-              if (canvas.IsDrawing()) break;
-              ui.SetPointerTheme(false);
-              ui.SendSyntheticMouse(s.x, s.y, SDL_EVENT_MOUSE_MOTION);
-              const bool not_on_ui = ui.SendSyntheticMouse(
-                  s.x, s.y, SDL_EVENT_MOUSE_BUTTON_DOWN);
-              if (!not_on_ui) {
-                pen_on_ui = true;
-                break;
-              }
-              pen_on_ui = false;
-              canvas.BeginPenStroke(pen.brush(), s.x, s.y, s.timestamp_ns,
-                                    s.pressure);
-              if (options.wet_pad &&
-                  pen.state().tip != PenTip::kHighlighter &&
-                  !workbench.ChromeOverlapsStage()) {
-                int pad_pw = 0;
-                int pad_ph = 0;
-                SDL_GetWindowSizeInPixels(glc.window, &pad_pw, &pad_ph);
-                const Recti pad_rect = workbench.stage_rect_px();
-                if (platform::android::WetPadAttachStroke(
-                        s.seq, pen.brush(), pad_rect, pad_pw, pad_ph)) {
-                  pad_owned_stroke = true;
-                  pad_commit_pending = false;
-                  pad_stage = pad_rect;
-                  canvas.SetPadOwned(true);
+        const auto route_pen_sample =
+            [&](const platform::android::PenSample& s) {
+              using Phase = platform::android::PenPhase;
+              switch (s.phase) {
+                case Phase::kHoverEnter:
+                case Phase::kHoverExit:
+                  break;
+                case Phase::kHoverMove:
+                  ui.SendSyntheticMouse(s.x, s.y, SDL_EVENT_MOUSE_MOTION);
+                  ui_dirty = true;
+                  frame_dirty = true;
+                  break;
+                case Phase::kDown: {
+                  pen_pressure = ClampPressure(s.pressure);
+                  ui_dirty = true;
+                  frame_dirty = true;
+                  if (canvas.IsDrawing()) break;
+                  ui.SetPointerTheme(false);
+                  ui.SendSyntheticMouse(s.x, s.y, SDL_EVENT_MOUSE_MOTION);
+                  const bool not_on_ui = ui.SendSyntheticMouse(
+                      s.x, s.y, SDL_EVENT_MOUSE_BUTTON_DOWN);
+                  if (!not_on_ui) {
+                    pen_on_ui = true;
+                    break;
+                  }
+                  pen_on_ui = false;
+                  canvas.BeginPenStroke(pen.brush(), s.x, s.y, s.timestamp_ns,
+                                        s.pressure);
+                  if (options.wet_pad &&
+                      pen.state().tip != PenTip::kHighlighter &&
+                      !workbench.ChromeOverlapsStage()) {
+                    int pad_pw = 0;
+                    int pad_ph = 0;
+                    SDL_GetWindowSizeInPixels(glc.window, &pad_pw, &pad_ph);
+                    const Recti pad_rect = workbench.stage_rect_px();
+                    if (platform::android::WetPadAttachStroke(
+                            s.seq, pen.brush(), pad_rect, pad_pw, pad_ph)) {
+                      pad_owned_stroke = true;
+                      pad_commit_pending = false;
+                      pad_stage = pad_rect;
+                      canvas.SetPadOwned(true);
+                    }
+                  }
+                  if (pad_owned_stroke || options.unbuffered_pen) {
+                    set_unbuffered(true);
+                  }
+                  break;
                 }
-              }
-              if (pad_owned_stroke || options.unbuffered_pen) {
-                set_unbuffered(true);
-              }
-              break;
-            }
-            case Phase::kMove:
-              pen_pressure = ClampPressure(s.pressure);
-              if (canvas.IsDrawing()) {
-                canvas.AddPenPoint(s.x, s.y, s.timestamp_ns, s.pressure);
-                if (pad_owned_stroke) {
-                  if (platform::android::WetPadFailed()) {
-                    // The pad could not show the stroke: fall back to drawing
-                    // the active stroke in the main window on the next frame.
-                    pad_owned_stroke = false;
-                    pad_commit_pending = false;
-                    canvas.SetPadOwned(false);
+                case Phase::kMove:
+                  pen_pressure = ClampPressure(s.pressure);
+                  if (canvas.IsDrawing()) {
+                    canvas.AddPenPoint(s.x, s.y, s.timestamp_ns, s.pressure);
+                    if (pad_owned_stroke) {
+                      if (platform::android::WetPadFailed()) {
+                        // The pad could not show the stroke: fall back to
+                        // drawing the active stroke in the main window on the
+                        // next frame.
+                        pad_owned_stroke = false;
+                        pad_commit_pending = false;
+                        canvas.SetPadOwned(false);
+                        frame_dirty = true;
+                      }
+                    } else {
+                      frame_dirty = true;
+                    }
+                  } else if (pen_on_ui) {
+                    ui.SendSyntheticMouse(s.x, s.y, SDL_EVENT_MOUSE_MOTION);
+                    ui_dirty = true;
                     frame_dirty = true;
                   }
-                } else {
-                  frame_dirty = true;
-                }
-              } else if (pen_on_ui) {
-                ui.SendSyntheticMouse(s.x, s.y, SDL_EVENT_MOUSE_MOTION);
-                ui_dirty = true;
-                frame_dirty = true;
-              }
-              break;
-            case Phase::kUp:
-            case Phase::kCancel:
-              pen_pressure = ClampPressure(s.pressure);
-              if (canvas.IsDrawing()) {
-                canvas.EndPenStroke(s.x, s.y, s.timestamp_ns, s.pressure);
-                frame_dirty = true;
-                if (pad_owned_stroke) {
-                  if (platform::android::WetPadFailed()) {
-                    pad_owned_stroke = false;
-                    canvas.SetPadOwned(false);
-                  } else {
-                    pad_commit_pending = true;
+                  break;
+                case Phase::kUp:
+                case Phase::kCancel:
+                  pen_pressure = ClampPressure(s.pressure);
+                  if (canvas.IsDrawing()) {
+                    canvas.EndPenStroke(s.x, s.y, s.timestamp_ns, s.pressure);
+                    frame_dirty = true;
+                    if (pad_owned_stroke) {
+                      if (platform::android::WetPadFailed()) {
+                        pad_owned_stroke = false;
+                        canvas.SetPadOwned(false);
+                      } else {
+                        pad_commit_pending = true;
+                      }
+                    }
+                    set_unbuffered(false);
+                  } else if (pen_on_ui) {
+                    ui.SendSyntheticMouse(s.x, s.y, SDL_EVENT_MOUSE_BUTTON_UP);
+                    pen_on_ui = false;
+                    ui_dirty = true;
+                    frame_dirty = true;
+                    set_unbuffered(false);
                   }
-                }
-                set_unbuffered(false);
-              } else if (pen_on_ui) {
-                ui.SendSyntheticMouse(s.x, s.y, SDL_EVENT_MOUSE_BUTTON_UP);
-                pen_on_ui = false;
-                ui_dirty = true;
-                frame_dirty = true;
-                set_unbuffered(false);
+                  break;
               }
-              break;
-          }
-        };
+            };
 #endif
 
         const auto consume = [&](SDL_Event& event) {
@@ -732,7 +735,8 @@ int main(int argc, char* argv[]) {
             case SDL_EVENT_KEY_DOWN:
               ui_dirty = true;
               frame_dirty = true;
-              if (!ui.ProcessEvent(event)) break;  // consumed by RmlUi/workbench
+              if (!ui.ProcessEvent(event))
+                break;  // consumed by RmlUi/workbench
               if (event.key.key == SDLK_ESCAPE) {
                 if (!workbench.HandleBack()) running = false;
               } else if (event.key.key == SDLK_C &&
@@ -914,10 +918,9 @@ int main(int argc, char* argv[]) {
         // pad and fall back to drawing the active stroke in the main window.
         if (pad_owned_stroke && !pad_commit_pending) {
           const Recti cur_stage = workbench.stage_rect_px();
-          const bool stage_changed = cur_stage.x != pad_stage.x ||
-                                     cur_stage.y != pad_stage.y ||
-                                     cur_stage.w != pad_stage.w ||
-                                     cur_stage.h != pad_stage.h;
+          const bool stage_changed =
+              cur_stage.x != pad_stage.x || cur_stage.y != pad_stage.y ||
+              cur_stage.w != pad_stage.w || cur_stage.h != pad_stage.h;
           if (workbench.ChromeOverlapsStage() || stage_changed ||
               platform::android::WetPadFailed()) {
             platform::android::WetPadAbort();
@@ -933,8 +936,8 @@ int main(int argc, char* argv[]) {
         }
 #endif
 
-        const bool deadline_now = ui_deadline_ns != kNoDeadline &&
-                                  poll_done_ns >= ui_deadline_ns;
+        const bool deadline_now =
+            ui_deadline_ns != kNoDeadline && poll_done_ns >= ui_deadline_ns;
         const bool want_update =
             ui_dirty || workbench.NeedsUpdate() || deadline_now;
         if (!frame_dirty && !want_update && !canvas.WantsAnimation()) {

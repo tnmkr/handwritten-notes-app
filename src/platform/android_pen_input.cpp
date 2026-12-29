@@ -2,6 +2,10 @@
 
 #ifdef __ANDROID__
 
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_log.h>
+#include <SDL3/SDL_system.h>
+#include <SDL3/SDL_timer.h>
 #include <jni.h>
 #include <time.h>
 
@@ -11,11 +15,6 @@
 #include <deque>
 #include <mutex>
 #include <vector>
-
-#include <SDL3/SDL_events.h>
-#include <SDL3/SDL_log.h>
-#include <SDL3/SDL_system.h>
-#include <SDL3/SDL_timer.h>
 
 #include "platform/android_wet_pad.h"
 
@@ -131,15 +130,15 @@ bool EnsureJniLocked(JNIEnv* env) {
       FindMethod(env, g_jni.motion_event_class, "getHistoricalX", "(II)F");
   g_jni.get_hist_y =
       FindMethod(env, g_jni.motion_event_class, "getHistoricalY", "(II)F");
-  g_jni.get_hist_pressure = FindMethod(
-      env, g_jni.motion_event_class, "getHistoricalPressure", "(II)F");
+  g_jni.get_hist_pressure = FindMethod(env, g_jni.motion_event_class,
+                                       "getHistoricalPressure", "(II)F");
 
   jclass system_clock = env->FindClass("android/os/SystemClock");
   if (system_clock != nullptr) {
     g_jni.system_clock_class =
         static_cast<jclass>(env->NewGlobalRef(system_clock));
-    g_jni.uptime_millis = FindStaticMethod(
-        env, g_jni.system_clock_class, "uptimeMillis", "()J");
+    g_jni.uptime_millis =
+        FindStaticMethod(env, g_jni.system_clock_class, "uptimeMillis", "()J");
     env->DeleteLocalRef(system_clock);
   } else if (env->ExceptionCheck()) {
     env->ExceptionClear();
@@ -167,7 +166,8 @@ struct TimeMap {
   std::int64_t uptime_now_ms = 0;
 
   std::uint64_t ToSdlNs(double uptime_ms) const {
-    const double mono = uptime_ms * 1e6 + static_cast<double>(uptime_to_mono_ns);
+    const double mono =
+        uptime_ms * 1e6 + static_cast<double>(uptime_to_mono_ns);
     const double sdl = mono - static_cast<double>(mono_base_ns);
     return sdl > 0.0 ? static_cast<std::uint64_t>(sdl) : 0;
   }
@@ -179,8 +179,8 @@ bool MakeTimeMapLocked(JNIEnv* env, TimeMap* out) {
   const std::int64_t mono_now =
       static_cast<std::int64_t>(ts.tv_sec) * 1'000'000'000LL +
       static_cast<std::int64_t>(ts.tv_nsec);
-  const jlong uptime_now_ms = env->CallStaticLongMethod(
-      g_jni.system_clock_class, g_jni.uptime_millis);
+  const jlong uptime_now_ms =
+      env->CallStaticLongMethod(g_jni.system_clock_class, g_jni.uptime_millis);
   if (env->ExceptionCheck()) {
     env->ExceptionClear();
     return false;
@@ -218,8 +218,8 @@ UnbufferedJni& EnsureUnbufferedView(JNIEnv* env) {
     g_unbuffered.failed = true;
     return g_unbuffered;
   }
-  jfieldID surface_field = env->GetStaticFieldID(
-      activity, "mSurface", "Lorg/libsdl/app/SDLSurface;");
+  jfieldID surface_field = env->GetStaticFieldID(activity, "mSurface",
+                                                 "Lorg/libsdl/app/SDLSurface;");
   if (surface_field == nullptr) {
     if (env->ExceptionCheck()) env->ExceptionClear();
     env->DeleteLocalRef(activity);
@@ -236,8 +236,7 @@ UnbufferedJni& EnsureUnbufferedView(JNIEnv* env) {
   jclass view_class = env->FindClass("android/view/View");
   jmethodID method = nullptr;
   if (view_class != nullptr) {
-    method =
-        env->GetMethodID(view_class, "requestUnbufferedDispatch", "(I)V");
+    method = env->GetMethodID(view_class, "requestUnbufferedDispatch", "(I)V");
     if (method == nullptr && env->ExceptionCheck()) env->ExceptionClear();
     env->DeleteLocalRef(view_class);
   } else if (env->ExceptionCheck()) {
@@ -281,11 +280,10 @@ bool ReadPenSamplesFrom(std::uint64_t* cursor, std::size_t max_count,
     if (lost != nullptr) *lost = true;
     return false;
   }
-  auto it = std::lower_bound(
-      g_history.begin(), g_history.end(), *cursor,
-      [](const StoredSample& entry, std::uint64_t seq) {
-        return entry.seq < seq;
-      });
+  auto it = std::lower_bound(g_history.begin(), g_history.end(), *cursor,
+                             [](const StoredSample& entry, std::uint64_t seq) {
+                               return entry.seq < seq;
+                             });
   while (it != g_history.end() && out->size() < max_count) {
     out->push_back(it->sample);
     *cursor = it->seq + 1;
@@ -315,7 +313,8 @@ void SetUnbufferedStylus(bool enabled) {
 
 // Implemented for SDLActivity.onNativeStylusEvent(MotionEvent, int): the only
 // Java-side hook of the native stylus pipeline. Returning true consumes the
-// event (SDL's Java pen path is skipped); false falls back to SDL's onNativePen.
+// event (SDL's Java pen path is skipped); false falls back to SDL's
+// onNativePen.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_libsdl_app_SDLActivity_onNativeStylusEvent(JNIEnv* env, jclass,
                                                     jobject event,
@@ -329,7 +328,8 @@ Java_org_libsdl_app_SDLActivity_onNativeStylusEvent(JNIEnv* env, jclass,
     if (env == nullptr || !EnsureJniLocked(env)) return JNI_FALSE;
 
     const jint action = env->CallIntMethod(event, g_jni.get_action_masked);
-    const jlong event_time_ms = env->CallLongMethod(event, g_jni.get_event_time);
+    const jlong event_time_ms =
+        env->CallLongMethod(event, g_jni.get_event_time);
     const jint tool_type =
         env->CallIntMethod(event, g_jni.get_tool_type, pointer_index);
     if (env->ExceptionCheck()) {
@@ -416,18 +416,17 @@ Java_org_libsdl_app_SDLActivity_onNativeStylusEvent(JNIEnv* env, jclass,
     if (phase == PenPhase::kMove && history > 0) {
       const double prev_ms = g_prev_touch_event_ms;
       const double span =
-          (prev_ms >= 0.0 && event_ms > prev_ms &&
-           event_ms - prev_ms <= 40.0)
+          (prev_ms >= 0.0 && event_ms > prev_ms && event_ms - prev_ms <= 40.0)
               ? event_ms - prev_ms
               : -1.0;
       for (jint h = 0; h < history; ++h) {
         double t_ms;
         if (span > 0.0) {
           t_ms = prev_ms + span * static_cast<double>(h + 1) /
-                                static_cast<double>(history + 1);
+                               static_cast<double>(history + 1);
         } else {
-          t_ms = event_ms - static_cast<double>(history - h) *
-                                kFallbackHistorySpacingMs;
+          t_ms = event_ms -
+                 static_cast<double>(history - h) * kFallbackHistorySpacingMs;
           if (prev_ms >= 0.0 && t_ms < prev_ms) t_ms = prev_ms;
         }
         const float x = static_cast<float>(
@@ -444,10 +443,10 @@ Java_org_libsdl_app_SDLActivity_onNativeStylusEvent(JNIEnv* env, jclass,
       }
     }
 
-    const float cx =
-        static_cast<float>(env->CallFloatMethod(event, g_jni.get_x, pointer_index));
-    const float cy =
-        static_cast<float>(env->CallFloatMethod(event, g_jni.get_y, pointer_index));
+    const float cx = static_cast<float>(
+        env->CallFloatMethod(event, g_jni.get_x, pointer_index));
+    const float cy = static_cast<float>(
+        env->CallFloatMethod(event, g_jni.get_y, pointer_index));
     const float cp = static_cast<float>(
         env->CallFloatMethod(event, g_jni.get_pressure, pointer_index));
     if (env->ExceptionCheck()) {

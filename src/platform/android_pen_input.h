@@ -2,11 +2,11 @@
 
 #ifdef __ANDROID__
 
+#include <SDL3/SDL_stdinc.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <vector>
-
-#include <SDL3/SDL_stdinc.h>
 
 namespace platform::android {
 
@@ -32,9 +32,9 @@ enum class PenPhase : std::uint8_t {
 };
 
 struct PenSample {
-  std::uint64_t seq = 0;          // monotonic across the whole process
-  std::uint64_t timestamp_ns = 0; // SDL tick timebase (from MotionEvent time)
-  float x = 0.0f;                 // MotionEvent surface pixel coordinates
+  std::uint64_t seq = 0;           // monotonic across the whole process
+  std::uint64_t timestamp_ns = 0;  // SDL tick timebase (from MotionEvent time)
+  float x = 0.0f;                  // MotionEvent surface pixel coordinates
   float y = 0.0f;
   float pressure = 0.0f;
   PenPhase phase = PenPhase::kMove;
