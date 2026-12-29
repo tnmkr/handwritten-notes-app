@@ -1996,6 +1996,13 @@ Deviations from the plan text above, all forced by RmlUi 6.3 or the toolchain:
     pen panel; when off, the Pen tip uses Ink's fixed-width `Marker()` family.
     The main loop is now event-driven with RmlUi's `GetNextUpdateDelay()` and
     caches the RmlUi UI in an offscreen layer on canvas-only frames; new
-    `--swap-interval`, `--msaa`, `--predict` and extended `--perf-log` options
-    support on-device A/B (Android forwards them via `am start --es app_args`).
-    Android also requests the panel's highest refresh rate for its surface.
+    `--swap-interval`, `--msaa`, `--predict`, `--wet-pad`/`--no-wet-pad`,
+    `--unbuffered-pen` and extended `--perf-log` options support on-device A/B
+    (Android forwards them via `am start --es app_args`). Android also requests
+    the panel's highest refresh rate for its surface. A later Android pass
+    added a thin Java stylus hook (`onNativeStylusEvent`, historical samples +
+    real timestamps, no Kotlin) and a C++ front-buffered wet-ink overlay
+    (`EGL_SINGLE_BUFFER` via `EGL_KHR_mutable_render_buffer`, unbuffered
+    stylus dispatch while the pad owns a stroke, dirty-region `glFlush`
+    presents, frame-swap handover); every Java/Android change and on-device
+    measurements are in `docs/android-wet-pad.md` and `docs/latency.md` §2.5.
