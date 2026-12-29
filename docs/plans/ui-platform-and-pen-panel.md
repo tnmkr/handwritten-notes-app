@@ -1990,3 +1990,12 @@ Deviations from the plan text above, all forced by RmlUi 6.3 or the toolchain:
     registered commands (`Reset pen`, plus the sample plugin's `Cycle tip`);
     `Escape` closes menu, then sheet, then quits; `C` clears the canvas only
     when RmlUi did not consume the key.
+13. **Follow-up: pressure toggle and latency** (see `docs/latency.md`): the
+    `pen` model gained `pressure_enabled` + `toggle_pressure` (and Lua
+    `host.pen.set_pressure_enabled`), exposed as a `Pressure` pill in the core
+    pen panel; when off, the Pen tip uses Ink's fixed-width `Marker()` family.
+    The main loop is now event-driven with RmlUi's `GetNextUpdateDelay()` and
+    caches the RmlUi UI in an offscreen layer on canvas-only frames; new
+    `--swap-interval`, `--msaa`, `--predict` and extended `--perf-log` options
+    support on-device A/B (Android forwards them via `am start --es app_args`).
+    Android also requests the panel's highest refresh rate for its surface.
