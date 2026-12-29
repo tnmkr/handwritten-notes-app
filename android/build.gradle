@@ -1,0 +1,22 @@
+// Top-level build file: shared repositories and the Android Gradle Plugin.
+buildscript {
+    repositories {
+        mavenCentral()
+        google()
+    }
+    dependencies {
+        // Matches the cached Gradle 8.13 + AGP 8.12.3 toolchain on this machine.
+        classpath 'com.android.tools.build:gradle:8.12.3'
+    }
+}
+
+allprojects {
+    repositories {
+        mavenCentral()
+        google()
+    }
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

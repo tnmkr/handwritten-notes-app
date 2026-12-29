@@ -1,0 +1,9 @@
+# CMake build trees
+/build/
+
+# Android / Gradle build outputs and machine-specific config
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/.cxx/
+/android/local.properties
