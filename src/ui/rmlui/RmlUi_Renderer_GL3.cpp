@@ -794,11 +794,112 @@ RenderInterface_GL3::~RenderInterface_GL3()
 		fullscreen_quad_geometry = {};
 	}
 
+	if (layer_fb)
+	{
+		Gfx::DestroyFramebuffer(*layer_fb);
+		delete layer_fb;
+		layer_fb = nullptr;
+	}
+
 	if (program_data)
 	{
 		Gfx::DestroyShaders(*program_data);
 		program_data.reset();
 	}
+}
+
+bool RenderInterface_GL3::EnsureLayerFramebuffer()
+{
+	if (layer_fb && layer_fb->width == viewport_width && layer_fb->height == viewport_height)
+		return true;
+
+	if (layer_fb)
+	{
+		Gfx::DestroyFramebuffer(*layer_fb);
+		delete layer_fb;
+		layer_fb = nullptr;
+	}
+	layer_valid = false;
+
+	Gfx::FramebufferData* fb = new Gfx::FramebufferData{};
+	if (!Gfx::CreateFramebuffer(*fb, viewport_width, viewport_height, /*samples=*/0, Gfx::FramebufferAttachment::None, 0))
+	{
+		delete fb;
+		return false;
+	}
+	layer_fb = fb;
+	return true;
+}
+
+void RenderInterface_GL3::SetLayerOutput(bool enabled)
+{
+	layer_output = enabled;
+	if (!enabled)
+		layer_valid = false;
+}
+
+void RenderInterface_GL3::CompositeLayer(int x, int y, int width, int height)
+{
+	if (!layer_valid || layer_fb == nullptr || layer_fb->color_tex_buffer == 0 || !program_data || !fullscreen_quad_geometry)
+		return;
+
+	// Save the state we touch; callers (Ink, the main loop) own the OpenGL state
+	// around this call.
+	const GLboolean blend = glIsEnabled(GL_BLEND);
+	const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+	const GLboolean stencil = glIsEnabled(GL_STENCIL_TEST);
+	const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
+	GLint viewport[4];
+	glGetIntegerv(GL_VIEWPORT, viewport);
+	GLint blend_src_rgb = 0, blend_dst_rgb = 0, blend_src_alpha = 0, blend_dst_alpha = 0;
+	glGetIntegerv(GL_BLEND_SRC_RGB, &blend_src_rgb);
+	glGetIntegerv(GL_BLEND_DST_RGB, &blend_dst_rgb);
+	glGetIntegerv(GL_BLEND_SRC_ALPHA, &blend_src_alpha);
+	glGetIntegerv(GL_BLEND_DST_ALPHA, &blend_dst_alpha);
+	GLint active_texture = GL_TEXTURE0;
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &active_texture);
+
+	// The layer holds premultiplied-alpha "over" results, so source-over
+	// compositing onto the opaque backbuffer is exact.
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(x, y, width, height);
+	glDisable(GL_SCISSOR_TEST);
+	glDisable(GL_STENCIL_TEST);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glEnable(GL_BLEND);
+	glBlendEquation(GL_FUNC_ADD);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	glActiveTexture(GL_TEXTURE0);
+	// Other renderers (Ink) may have changed the bound program since EndFrame,
+	// so force a rebind instead of trusting the cached program id.
+	UseProgram(ProgramId::None);
+	UseProgram(ProgramId::Passthrough);
+	Gfx::BindTexture(*layer_fb);
+	RenderGeometry(fullscreen_quad_geometry, {}, TexturePostprocess);
+	glBindTexture(GL_TEXTURE_2D, 0);
+
+	if (blend)
+		glEnable(GL_BLEND);
+	else
+		glDisable(GL_BLEND);
+	if (scissor)
+		glEnable(GL_SCISSOR_TEST);
+	else
+		glDisable(GL_SCISSOR_TEST);
+	if (stencil)
+		glEnable(GL_STENCIL_TEST);
+	else
+		glDisable(GL_STENCIL_TEST);
+	if (depth)
+		glEnable(GL_DEPTH_TEST);
+	else
+		glDisable(GL_DEPTH_TEST);
+	glBlendFuncSeparate(blend_src_rgb, blend_dst_rgb, blend_src_alpha, blend_dst_alpha);
+	glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+	glActiveTexture(active_texture);
+
+	Gfx::CheckGLError("CompositeLayer");
 }
 
 void RenderInterface_GL3::SetViewport(int width, int height, int offset_x, int offset_y)
@@ -905,16 +1006,50 @@ void RenderInterface_GL3::EndFrame()
 
 	glBlitFramebuffer(0, 0, fb_active.width, fb_active.height, 0, 0, fb_postprocess.width, fb_postprocess.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 
-	// Draw to backbuffer
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glViewport(viewport_offset_x, viewport_offset_y, viewport_width, viewport_height);
+	// Draw to the offscreen UI layer when enabled and available, otherwise to
+	// the backbuffer.
+	const bool to_layer = layer_output && EnsureLayerFramebuffer();
+	if (to_layer)
+	{
+		// Clear to transparent black; with premultiplied source-over blending
+		// the layer ends up holding a premultiplied-alpha image of the UI that
+		// CompositeLayer() can stack over any opaque content.
+		glBindFramebuffer(GL_FRAMEBUFFER, layer_fb->framebuffer);
+		glViewport(0, 0, viewport_width, viewport_height);
+		glDisable(GL_SCISSOR_TEST);
+		glDisable(GL_BLEND);
+		glClearColor(0, 0, 0, 0);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glEnable(GL_BLEND);
+		glBlendEquation(GL_FUNC_ADD);
+		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-	// Assuming we have an opaque background, we can just write to it with the premultiplied alpha blend mode and we'll get the correct result.
-	// Instead, if we had a transparent destination that didn't use premultiplied alpha, we would need to perform a manual un-premultiplication step.
-	glActiveTexture(GL_TEXTURE0);
-	Gfx::BindTexture(fb_postprocess);
-	UseProgram(ProgramId::Passthrough);
-	DrawFullscreenQuad();
+		glActiveTexture(GL_TEXTURE0);
+		Gfx::BindTexture(fb_postprocess);
+		UseProgram(ProgramId::Passthrough);
+		DrawFullscreenQuad();
+		layer_valid = true;
+	}
+	else if (!layer_output)
+	{
+		// Draw to backbuffer
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glViewport(viewport_offset_x, viewport_offset_y, viewport_width, viewport_height);
+
+		// Assuming we have an opaque background, we can just write to it with the premultiplied alpha blend mode and we'll get the correct result.
+		// Instead, if we had a transparent destination that didn't use premultiplied alpha, we would need to perform a manual un-premultiplication step.
+		glActiveTexture(GL_TEXTURE0);
+		Gfx::BindTexture(fb_postprocess);
+		UseProgram(ProgramId::Passthrough);
+		DrawFullscreenQuad();
+		layer_valid = false;
+	}
+	else
+	{
+		// Layer requested but unavailable: skip drawing so the caller can fall
+		// back to rendering directly to the backbuffer after the canvas.
+		layer_valid = false;
+	}
 
 	render_layers.EndFrame();
 
@@ -967,6 +1102,10 @@ void RenderInterface_GL3::EndFrame()
 	glStencilMaskSeparate(GL_BACK, glstate_backup.stencil_back.writemask);
 	glStencilOpSeparate(GL_BACK, glstate_backup.stencil_back.fail, glstate_backup.stencil_back.pass_depth_fail,
 		glstate_backup.stencil_back.pass_depth_pass);
+
+	// Rendering to the UI layer leaves it bound; restore the window backbuffer
+	// as the postcondition (the old direct path always ended on framebuffer 0).
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 	Gfx::CheckGLError("EndFrame");
 }

@@ -208,7 +208,28 @@ double UiHost::NextUpdateDelay() const {
 
 void UiHost::Render() {
   if (context_ == nullptr || !render_) return;
+  render_->SetLayerOutput(false);
   render_->BeginFrame();
   context_->Render();
   render_->EndFrame();
+}
+
+bool UiHost::RenderToLayer() {
+  if (context_ == nullptr || !render_ || !*render_) return false;
+  render_->SetLayerOutput(true);
+  render_->BeginFrame();
+  context_->Render();
+  render_->EndFrame();
+  if (render_->HasLayer()) return true;
+  // Offscreen layer unavailable: leave the direct backbuffer path ready for
+  // the caller's fallback Render() after the canvas.
+  render_->SetLayerOutput(false);
+  return false;
+}
+
+bool UiHost::CompositeLayer(int x, int y, int width, int height) {
+  if (context_ == nullptr || !render_ || !*render_) return false;
+  if (!render_->HasLayer()) return false;
+  render_->CompositeLayer(x, y, width, height);
+  return true;
 }

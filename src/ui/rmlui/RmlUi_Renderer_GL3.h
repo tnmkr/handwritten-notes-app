@@ -28,6 +28,18 @@ public:
 	// Draws the result to the backbuffer and restores OpenGL state.
 	void EndFrame();
 
+	// -- Offscreen UI layer (optional) ----------------------------------------
+	// When enabled, EndFrame() composites the UI into an internal RGBA8 layer
+	// (cleared to transparent, premultiplied alpha) instead of the window
+	// backbuffer. CompositeLayer() blits that layer over the currently bound
+	// framebuffer in premultiplied source-over order, so static chrome and
+	// panels do not have to be re-rendered by RmlUi on canvas-only frames.
+	// If the layer framebuffer cannot be created, EndFrame() skips drawing and
+	// HasLayer() stays false so the caller can fall back to direct rendering.
+	void SetLayerOutput(bool enabled);
+	bool HasLayer() const { return layer_valid; }
+	void CompositeLayer(int x, int y, int width, int height);
+
 	// Optional, can be used to clear the active framebuffer.
 	void Clear();
 
@@ -80,6 +92,7 @@ private:
 	void UseProgram(ProgramId program_id);
 	int GetUniformLocation(UniformId uniform_id) const;
 	void SubmitTransformUniform(Rml::Vector2f translation);
+	bool EnsureLayerFramebuffer();
 
 	void BlitLayerToPostprocessPrimary(Rml::LayerHandle layer_handle);
 	void RenderFilters(Rml::Span<const Rml::CompiledFilterHandle> filter_handles);
@@ -108,6 +121,11 @@ private:
 	Rml::CompiledGeometryHandle fullscreen_quad_geometry = {};
 
 	Rml::UniquePtr<const Gfx::ProgramData> program_data;
+
+	// Cached UI layer for on-demand rendering (see SetLayerOutput).
+	bool layer_output = false;
+	bool layer_valid = false;
+	Gfx::FramebufferData* layer_fb = nullptr;
 
 	/*
 	    Manages render targets, including the layer stack and postprocessing framebuffers.

@@ -449,8 +449,9 @@ int main(int argc, char* argv[]) {
       // Event-driven scheduling: the loop sleeps in SDL_WaitEventTimeout when
       // nothing changed and only presents a frame on input, an active stroke
       // that still needs shape updates, or RmlUi's next animation deadline.
-      bool ui_dirty = true;     // workbench.Update() + RmlUi update render
-      bool frame_dirty = true;  // at least one present is needed
+      bool ui_dirty = true;        // workbench.Update() + RmlUi update/render
+      bool frame_dirty = true;     // at least one present is needed
+      bool ui_layer_valid = false;  // cached UI layer matches current UI state
       Uint64 ui_deadline_ns = kNoDeadline;
 
       while (running) {
@@ -480,12 +481,14 @@ int main(int argc, char* argv[]) {
               workbench.OnViewportChanged();
               ui_dirty = true;
               frame_dirty = true;
+              ui_layer_valid = false;
               break;
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
               ui.ProcessEvent(event);  // RmlSDL updates the dp ratio
               workbench.OnViewportChanged();
               ui_dirty = true;
               frame_dirty = true;
+              ui_layer_valid = false;
               break;
             case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
               workbench.OnViewportChanged();
@@ -690,6 +693,15 @@ int main(int argc, char* argv[]) {
         }
         const auto t_update1 = Clock::now();
 
+        // Re-render RmlUi into the cached UI layer only when UI state changed;
+        // canvas-only frames (active stroke) reuse the layer and just blit it.
+        double ui_render_ms = 0.0;
+        if (want_update || !ui_layer_valid) {
+          const auto t_ui0 = Clock::now();
+          ui_layer_valid = ui.RenderToLayer();
+          ui_render_ms += ms_since(t_ui0, Clock::now());
+        }
+
         const Recti stage = workbench.stage_rect_px();
         canvas.SetStageRect(stage);
         const auto t_canvas0 = Clock::now();
@@ -707,9 +719,17 @@ int main(int argc, char* argv[]) {
           gl.Viewport(stage.x, height - stage.y - stage.h, stage.w, stage.h);
           draw_ok = canvas.Draw(CanvasToNdc(stage.w, stage.h));
         }
+        const bool composited =
+            ui_layer_valid && ui.CompositeLayer(0, 0, width, height);
         const auto t_canvas1 = Clock::now();
-        workbench.Render();
-        const auto t_render1 = Clock::now();
+        if (!composited) {
+          // No offscreen layer (unsupported/failed): render the UI directly
+          // over the freshly drawn canvas, as before.
+          const auto t_ui0 = Clock::now();
+          workbench.Render();
+          ui_render_ms += ms_since(t_ui0, Clock::now());
+          ui_layer_valid = false;
+        }
         frame_dirty = false;
 
         if (!draw_ok) {
@@ -723,7 +743,7 @@ int main(int argc, char* argv[]) {
         if (options.perf_log) {
           const Uint64 swap_done_ns = SDL_GetTicksNS();
           frame.update_ms = want_update ? ms_since(t_update0, t_update1) : 0.0;
-          frame.render_ms = ms_since(t_canvas1, t_render1);
+          frame.render_ms = ui_render_ms;
           frame.canvas_ms = ms_since(t_canvas0, t_canvas1);
           frame.swap_ms = ms_since(t_swap0, t_swap1);
           frame.poll_ms = NsToMs(poll_done_ns - poll_start_ns);

@@ -52,7 +52,15 @@ class UiHost {
   void SetPointerTheme(bool mouse_pointer);
   void SetPointerHook(PointerHook hook) { pointer_hook_ = std::move(hook); }
   void Update();
+  // Renders RmlUi directly onto the current framebuffer (classic path).
   void Render();
+  // Renders RmlUi into the cached offscreen UI layer (premultiplied alpha).
+  // Returns false when the layer is unavailable; the caller then draws the UI
+  // with Render() after the canvas instead.
+  bool RenderToLayer();
+  // Blits the cached UI layer over the current framebuffer into the pixel rect
+  // (GL bottom-left origin). Returns false when there is no valid layer.
+  bool CompositeLayer(int x, int y, int width, int height);
   // Seconds until RmlUi wants Update()/Render() again for animations,
   // transitions, smooth scrolling or blinking cursors. Infinity means "wait
   // for input". Only meaningful after Update().
