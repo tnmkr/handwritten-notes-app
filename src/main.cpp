@@ -491,9 +491,13 @@ int main(int argc, char* argv[]) {
 
 #ifdef __ANDROID__
       platform::android::WetPadInit();
-      SDL_Log("Wet pad: %s", options.wet_pad
-                                 ? "on (front-buffered overlay when available)"
-                                 : "off");
+      if (!options.wet_pad) {
+        SDL_Log("Wet pad: off");
+      } else if (options.msaa > 0) {
+        SDL_Log("Wet pad: off (hardware MSAA uses the main renderer)");
+      } else {
+        SDL_Log("Wet pad: on (front-buffered overlay when available)");
+      }
       if (options.unbuffered_pen) {
         SDL_Log("Unbuffered stylus dispatch: on for all canvas strokes");
       }
@@ -525,28 +529,68 @@ int main(int argc, char* argv[]) {
 
 #ifdef __ANDROID__
       // Wet-pad state shared by the event routing and the frame loop.
+      enum class PadHandover : std::uint8_t {
+        kNone,
+        kAwaitingCover,  // pen-up held; pad is freezing and capturing underlay
+        kReadyForFrame,  // cover result known; commit/swap the held stroke
+      };
       bool pad_owned_stroke = false;  // pad is showing the active stroke
-      bool pad_commit_pending =
-          false;  // main frame committing it not swapped yet
+      PadHandover pad_handover = PadHandover::kNone;
+      bool pad_handover_covered = false;
+      bool pad_have_pending_up = false;
+      platform::android::PenSample pad_pending_up{};
+      platform::android::CoverOutcome pad_pending_outcome =
+          platform::android::CoverOutcome::kNone;
+      std::vector<platform::android::PenSample> pad_deferred_samples;
       bool unbuffered_on = false;
       Recti pad_stage{};
+      const Uint32 wet_pad_event = platform::android::WetPadEventType();
       const auto set_unbuffered = [&](bool on) {
         if (unbuffered_on == on) return;
         unbuffered_on = on;
         platform::android::SetUnbufferedStylus(on);
       };
       const auto abort_wet_pad = [&]() {
+        if (pad_have_pending_up) {
+          canvas.EndPenStroke(pad_pending_up.x, pad_pending_up.y,
+                              pad_pending_up.timestamp_ns,
+                              pad_pending_up.pressure);
+          pad_have_pending_up = false;
+          frame_dirty = true;
+        }
         // Always tell the pad to drop whatever it shows (it may still be
         // holding a just-committed stroke for a refresh after detach).
         platform::android::WetPadAbort();
-        if (pad_owned_stroke || pad_commit_pending) {
+        if (pad_owned_stroke || pad_handover != PadHandover::kNone) {
           pad_owned_stroke = false;
-          pad_commit_pending = false;
+          pad_handover = PadHandover::kNone;
+          pad_handover_covered = false;
           canvas.SetPadOwned(false);
           frame_dirty = true;
         }
+        pad_deferred_samples.clear();
+        pad_pending_outcome = platform::android::CoverOutcome::kNone;
         set_unbuffered(false);
       };
+      const auto apply_cover_outcome =
+          [&](platform::android::CoverOutcome outcome) {
+            if (outcome == platform::android::CoverOutcome::kNone) return;
+            if (pad_handover != PadHandover::kAwaitingCover) {
+              if (pad_owned_stroke) pad_pending_outcome = outcome;
+              return;
+            }
+            if (pad_have_pending_up) {
+              canvas.EndPenStroke(pad_pending_up.x, pad_pending_up.y,
+                                  pad_pending_up.timestamp_ns,
+                                  pad_pending_up.pressure);
+              pad_have_pending_up = false;
+            }
+            pad_handover_covered =
+                outcome == platform::android::CoverOutcome::kReady;
+            pad_handover = PadHandover::kReadyForFrame;
+            pad_pending_outcome = platform::android::CoverOutcome::kNone;
+            frame_dirty = true;
+          };
 #endif
 
       while (running) {
@@ -582,7 +626,8 @@ int main(int argc, char* argv[]) {
                   pen_on_ui = false;
                   canvas.BeginPenStroke(pen.brush(), s.x, s.y, s.timestamp_ns,
                                         s.pressure);
-                  if (options.wet_pad &&
+                  if (options.wet_pad && options.msaa == 0 &&
+                      wet_pad_event != 0 &&
                       pen.state().tip != PenTip::kHighlighter &&
                       !workbench.ChromeOverlapsStage()) {
                     int pad_pw = 0;
@@ -592,7 +637,9 @@ int main(int argc, char* argv[]) {
                     if (platform::android::WetPadAttachStroke(
                             s.seq, pen.brush(), pad_rect, pad_pw, pad_ph)) {
                       pad_owned_stroke = true;
-                      pad_commit_pending = false;
+                      pad_handover = PadHandover::kNone;
+                      pad_handover_covered = false;
+                      pad_have_pending_up = false;
                       pad_stage = pad_rect;
                       canvas.SetPadOwned(true);
                     }
@@ -612,7 +659,11 @@ int main(int argc, char* argv[]) {
                         // drawing the active stroke in the main window on the
                         // next frame.
                         pad_owned_stroke = false;
-                        pad_commit_pending = false;
+                        pad_handover = PadHandover::kNone;
+                        pad_handover_covered = false;
+                        pad_have_pending_up = false;
+                        pad_pending_outcome =
+                            platform::android::CoverOutcome::kNone;
                         canvas.SetPadOwned(false);
                         frame_dirty = true;
                       }
@@ -629,15 +680,36 @@ int main(int argc, char* argv[]) {
                 case Phase::kCancel:
                   pen_pressure = ClampPressure(s.pressure);
                   if (canvas.IsDrawing()) {
-                    canvas.EndPenStroke(s.x, s.y, s.timestamp_ns, s.pressure);
-                    frame_dirty = true;
                     if (pad_owned_stroke) {
                       if (platform::android::WetPadFailed()) {
+                        canvas.EndPenStroke(s.x, s.y, s.timestamp_ns,
+                                            s.pressure);
                         pad_owned_stroke = false;
+                        pad_handover = PadHandover::kNone;
+                        pad_handover_covered = false;
+                        pad_have_pending_up = false;
+                        pad_pending_outcome =
+                            platform::android::CoverOutcome::kNone;
                         canvas.SetPadOwned(false);
+                        frame_dirty = true;
                       } else {
-                        pad_commit_pending = true;
+                        // Hold the final sample until the pad has put an
+                        // opaque canvas snapshot under its frozen ink. Until
+                        // then the main loop must not commit or swap this
+                        // stroke (Canvas::WantsAnimation() stays false while
+                        // the pad owns an unfinished stroke).
+                        pad_pending_up = s;
+                        pad_have_pending_up = true;
+                        pad_handover = PadHandover::kAwaitingCover;
+                        pad_handover_covered = false;
+                        if (pad_pending_outcome !=
+                            platform::android::CoverOutcome::kNone) {
+                          apply_cover_outcome(pad_pending_outcome);
+                        }
                       }
+                    } else {
+                      canvas.EndPenStroke(s.x, s.y, s.timestamp_ns, s.pressure);
+                      frame_dirty = true;
                     }
                     set_unbuffered(false);
                   } else if (pen_on_ui) {
@@ -670,8 +742,23 @@ int main(int argc, char* argv[]) {
                         frame.pen_wait_ms, NsToMs(consume_ns - s.timestamp_ns));
                   }
                 }
-                route_pen_sample(s);
+                if (pad_handover != PadHandover::kNone) {
+                  // A new stroke started while the previous stroke's cover is
+                  // being applied / committed. Keep its samples in order and
+                  // replay them once the pad is released.
+                  pad_deferred_samples.push_back(s);
+                } else {
+                  route_pen_sample(s);
+                }
               }
+            }
+            return;
+          }
+          if (wet_pad_event != 0 && event.type == wet_pad_event) {
+            const platform::android::CoverOutcome outcome =
+                platform::android::WetPadTakeCoverOutcome();
+            if (outcome != platform::android::CoverOutcome::kNone) {
+              apply_cover_outcome(outcome);
             }
             return;
           }
@@ -885,10 +972,19 @@ int main(int argc, char* argv[]) {
         Uint64 poll_start_ns = loop_now;
         const bool deadline_due =
             ui_deadline_ns != kNoDeadline && loop_now >= ui_deadline_ns;
-        if (!frame_dirty && !ui_dirty && !workbench.NeedsUpdate() &&
-            !deadline_due && !canvas.WantsAnimation()) {
+#ifdef __ANDROID__
+        // While the pad is capturing its cover, the held pen-up must not be
+        // committed or swapped. Sleep until input or a wet-pad event arrives,
+        // ignoring UI deadlines and unrelated pending frames.
+        const bool hold_for_cover = pad_handover == PadHandover::kAwaitingCover;
+#else
+        const bool hold_for_cover = false;
+#endif
+        if (hold_for_cover ||
+            (!frame_dirty && !ui_dirty && !workbench.NeedsUpdate() &&
+             !deadline_due && !canvas.WantsAnimation())) {
           int timeout_ms = -1;
-          if (ui_deadline_ns != kNoDeadline) {
+          if (!hold_for_cover && ui_deadline_ns != kNoDeadline) {
             const Uint64 remaining =
                 ui_deadline_ns > loop_now ? ui_deadline_ns - loop_now : 0;
             const Uint64 rounded_ms = (remaining + 999'999) / 1'000'000;
@@ -916,24 +1012,24 @@ int main(int argc, char* argv[]) {
         // Pad sanity check between samples: if its assumptions changed (UI
         // chrome moved over the stage, viewport changed, pad failed), drop the
         // pad and fall back to drawing the active stroke in the main window.
-        if (pad_owned_stroke && !pad_commit_pending) {
+        if (pad_owned_stroke && pad_handover != PadHandover::kReadyForFrame) {
           const Recti cur_stage = workbench.stage_rect_px();
           const bool stage_changed =
               cur_stage.x != pad_stage.x || cur_stage.y != pad_stage.y ||
               cur_stage.w != pad_stage.w || cur_stage.h != pad_stage.h;
           if (workbench.ChromeOverlapsStage() || stage_changed ||
               platform::android::WetPadFailed()) {
-            platform::android::WetPadAbort();
-            pad_owned_stroke = false;
-            canvas.SetPadOwned(false);
-            frame_dirty = true;
-            if (canvas.IsDrawing() || options.unbuffered_pen) {
+            abort_wet_pad();
+            if (options.unbuffered_pen && canvas.IsDrawing()) {
               // Keep unbuffered dispatch for the rest of the stroke only when
               // explicitly opted in; the pad path is over.
-              if (!options.unbuffered_pen) set_unbuffered(false);
+              set_unbuffered(true);
             }
           }
         }
+        // Still waiting for the cover event: do not run a frame yet. A stale
+        // frame_dirty/UI deadline stays pending and is handled after the event.
+        if (pad_handover == PadHandover::kAwaitingCover) continue;
 #endif
 
         const bool deadline_now =
@@ -1009,14 +1105,35 @@ int main(int argc, char* argv[]) {
         const auto t_swap1 = Clock::now();
 
 #ifdef __ANDROID__
-        if (pad_commit_pending) {
-          // The committed frame has been swapped: let the pad show the frozen
-          // wet stroke for about one refresh, then hide and clear itself.
-          platform::android::WetPadDetachAfterPresent();
-          pad_commit_pending = false;
+        if (pad_owned_stroke && pad_handover == PadHandover::kReadyForFrame) {
+          // The committed frame is now queued beneath the pad. With a cover
+          // the pad is opaque and can hide after the frame latches; without
+          // one, fall back to the brief timed overlap.
+          if (pad_handover_covered) {
+            platform::android::WetPadReleaseAfterCover();
+          } else {
+            platform::android::WetPadDetachAfterPresent();
+          }
           pad_owned_stroke = false;
+          pad_handover = PadHandover::kNone;
+          pad_handover_covered = false;
+          pad_pending_outcome = platform::android::CoverOutcome::kNone;
           canvas.SetPadOwned(false);
           set_unbuffered(false);
+          // Replay pen samples for any stroke that started during handover.
+          // If another stroke finishes during the replay, keep the remainder
+          // deferred for the next handover.
+          std::vector<platform::android::PenSample> deferred =
+              std::move(pad_deferred_samples);
+          pad_deferred_samples.clear();
+          for (std::size_t i = 0; i < deferred.size(); ++i) {
+            if (pad_handover != PadHandover::kNone) {
+              pad_deferred_samples.insert(pad_deferred_samples.end(),
+                                          deferred.begin() + i, deferred.end());
+              break;
+            }
+            route_pen_sample(deferred[i]);
+          }
         }
 #endif
 

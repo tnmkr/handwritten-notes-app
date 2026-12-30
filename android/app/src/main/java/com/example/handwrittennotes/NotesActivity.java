@@ -2,13 +2,18 @@ package com.example.handwrittennotes;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.Display;
 import android.view.MotionEvent;
+import android.view.PixelCopy;
 import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.SurfaceHolder;
@@ -106,6 +111,50 @@ public class NotesActivity extends SDLActivity {
     /** Implemented in src/platform/android_wet_pad.cpp. */
     private static native void nativeWetPadSurface(
             Surface surface, SurfaceControl control, int width, int height);
+
+    private static final Handler MAIN_HANDLER =
+            new Handler(Looper.getMainLooper());
+
+    /** Implemented in src/platform/android_wet_pad.cpp. */
+    private static native void nativeWetPadCoverResult(
+            long gen, Bitmap bitmap, int x, int y);
+    private static native void nativeWetPadCoverFailed(long gen);
+
+    /**
+     * Copies the SDL surface under a frozen wet-pad stroke into a bitmap and
+     * hands it to native code, which draws it behind the live ink. The pad
+     * thread owns the timeout and ignores late callbacks by generation.
+     */
+    static void requestWetPadCover(long gen, int x, int y, int w, int h) {
+        MAIN_HANDLER.post(() -> {
+            Surface surface = SDLActivity.getNativeSurface();
+            if (surface == null || !surface.isValid() || w <= 0 || h <= 0) {
+                nativeWetPadCoverFailed(gen);
+                return;
+            }
+            final Bitmap bitmap;
+            try {
+                bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            } catch (RuntimeException | OutOfMemoryError e) {
+                Log.w(TAG, "wet pad cover bitmap allocation failed", e);
+                nativeWetPadCoverFailed(gen);
+                return;
+            }
+            try {
+                PixelCopy.request(surface, new Rect(x, y, x + w, y + h),
+                        bitmap, result -> {
+                            if (result == PixelCopy.SUCCESS) {
+                                nativeWetPadCoverResult(gen, bitmap, x, y);
+                            } else {
+                                nativeWetPadCoverFailed(gen);
+                            }
+                        }, MAIN_HANDLER);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "wet pad cover PixelCopy failed", e);
+                nativeWetPadCoverFailed(gen);
+            }
+        });
+    }
 
     /**
      * Forwards command-line arguments from the launching intent to native

@@ -97,6 +97,10 @@ adb shell am start -n com.example.handwrittennotes/.NotesActivity --es app_args 
 - UI renders; pen panel controls and canvas drawing work.
 - Finger/mouse and stylus input both draw. With a stylus on supported
   hardware, look for `[wetpad]` log lines.
+- Pen/marker strokes lift without a momentary blur/thickened edge; logcat shows
+  `[wetpad] handover ...`, `[wetpad] cover ... ready ...`, and eventually
+  `[wetpad] pad hidden` (not the timed fallback). Launching with `--msaa N`
+  disables the wet pad and logs `Wet pad: off (hardware MSAA...)`.
 - Rotate the device and background/resume the app; strokes and layout survive.
 - `adb logcat -s SDL/APP AndroidRuntime` shows no fatal errors or JNI/EGL
   failures.

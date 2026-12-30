@@ -7,7 +7,8 @@ buffer being scanned out. Everything is C++ behind a very thin Java shell: **no
 Kotlin is added**, there is no androidx input/motion-prediction dependency and
 no `androidx.ink` dependency. The pad renders with the same Ink renderer and
 brushes as the main canvas; the only Android-platform pieces are the surface
-plumbing, unbuffered dispatch and visibility transactions.
+plumbing, unbuffered dispatch, visibility transactions and a small `PixelCopy`
+bridge for the opaque pen-up cover.
 
 This supersedes the earlier attempted native-input/prediction design: there is
 **no stroke prediction** here (`--predict` keeps its old experimental meaning
@@ -25,7 +26,7 @@ app; `AndroidManifest.xml`, `build.gradle`, and `res/` are unchanged.
 | `org/libsdl/app/SDLActivity.java` | One native declaration: `public static native boolean onNativeStylusEvent(MotionEvent event, int pointerIndex);` | Single JNI entry point for raw stylus `MotionEvent`s. Implemented in C++ as `Java_org_libsdl_app_SDLActivity_onNativeStylusEvent`. Returning `false` falls back to SDL's own `onNativePen` path. |
 | `org/libsdl/app/SDLSurface.java` | In `onTouch`, the `TOOL_TYPE_STYLUS` / `TOOL_TYPE_ERASER` branch is wrapped in `if (!SDLActivity.onNativeStylusEvent(event, i)) { ...existing SDL pen path... }`. | Forwards touch-phase stylus events (`DOWN` / `MOVE` / `UP` / `CANCEL`) raw to C++. Hover and finger paths are untouched. |
 | `org/libsdl/app/SDLControllerManager.java` | In `SDLGenericMotionListener_API14.onGenericMotion`, the stylus/eraser hover branch first calls `SDLActivity.onNativeStylusEvent(event, i)`; if true, sets `consumed = true`, otherwise runs the existing SDL hover code. | Hover (`HOVER_ENTER` / `HOVER_MOVE` / `HOVER_EXIT`) goes through the same native path so RmlUi hover still works. |
-| `com/example/handwrittennotes/NotesActivity.java` | 1. Overrides `onCreate`: on API 34+ adds a `WetPadView` (private static inner class extending `SurfaceView`) on top of SDL's content view with `MATCH_PARENT` layout params.<br>2. `WetPadView` sets `setZOrderMediaOverlay(true)`, non-clickable/non-focusable, transparent background, `PixelFormat.TRANSLUCENT`, and overrides `onTouchEvent` / `onHoverEvent` to return `false` so input falls through to SDL's surface.<br>3. Its `SurfaceHolder.Callback` forwards `holder.getSurface()`, `getSurfaceControl()`, `getWidth()`, `getHeight()` to `nativeWetPadSurface(Surface, SurfaceControl, int, int)` on `surfaceCreated`/`surfaceChanged` and `(null, null, 0, 0)` on `surfaceDestroyed`.<br>4. One native declaration: `private static native void nativeWetPadSurface(...)`. | Gives C++ a transparent overlay surface for the front-buffered pad and a `SurfaceControl` handle for hiding/showing its layer. No drawing, EGL, input or state logic lives in Java. On API < 34 the overlay is not created and the pad falls back to the main canvas path. |
+| `com/example/handwrittennotes/NotesActivity.java` | 1. Overrides `onCreate`: on API 34+ adds a `WetPadView` (private static inner class extending `SurfaceView`) on top of SDL's content view with `MATCH_PARENT` layout params.<br>2. `WetPadView` sets `setZOrderMediaOverlay(true)`, non-clickable/non-focusable, transparent background, `PixelFormat.TRANSLUCENT`, and overrides `onTouchEvent` / `onHoverEvent` to return `false` so input falls through to SDL's surface.<br>3. Its `SurfaceHolder.Callback` forwards `holder.getSurface()`, `getSurfaceControl()`, `getWidth()`, `getHeight()` to `nativeWetPadSurface(Surface, SurfaceControl, int, int)` on `surfaceCreated`/`surfaceChanged` and `(null, null, 0, 0)` on `surfaceDestroyed`.<br>4. One native declaration: `private static native void nativeWetPadSurface(...)`.<br>5. Static `requestWetPadCover(gen, x, y, w, h)` helper: posts to the main looper, allocates an `ARGB_8888` bitmap and calls `PixelCopy.request(SDLActivity.getNativeSurface(), srcRect, ...)`, forwarding success/failure to `nativeWetPadCoverResult` / `nativeWetPadCoverFailed`. | Gives C++ a transparent overlay surface for the front-buffered pad and a `SurfaceControl` handle for hiding/showing its layer, plus the SDL-surface snapshot needed to make the pen-up cover opaque. No drawing, EGL, input, timeout or handover state logic lives in Java. On API < 34 the overlay is not created and the pad falls back to the main canvas path. |
 
 Why API 34+ for the overlay: hiding/showing the pad layer uses the NDK
 `ASurfaceControl_fromJava`, which is available from API 34. All drawing and
@@ -86,8 +87,9 @@ renderer. It never touches SDL's GL context.
     `eglSwapBuffers`, and reads the mode back with `eglQuerySurface`
     (`single=1` is required; otherwise the pad stays disabled);
   - creates a per-context `ink::rendering::opengl::OpenGlRenderer` with shader
-    anti-aliasing (`sample_count = nullopt`, stencil available) and pre-warms
-    it with a throwaway stroke while hidden;
+    anti-aliasing (`sample_count = nullopt`, stencil available), compiles a
+    small cover shader for the handover underlay, and pre-warms Ink with a
+    throwaway stroke while hidden;
   - hides its layer initially through
     `ASurfaceTransaction_setVisibility(HIDE)` and leaves auto-refresh off while
     idle.
@@ -109,19 +111,37 @@ renderer. It never touches SDL's GL context.
     transparent `(0,0,0,0)` (colour + stencil), draws the active stroke with
     `object_to_canvas = translate(stage.x, stage.y)` and full-surface NDC, and
     calls `glFlush()`. No `eglSwapBuffers` happens per frame. The updated
-    region is reset after each draw. This means every present repaints every
-    changed pixel from geometry, so retracting or changing tail geometry is
-    correct without copying old pixels forward.
+    region is reset after each draw, and the union of all drawn rects is kept
+    for the pen-up cover. This means every present repaints every changed pixel
+    from geometry, so retracting or changing tail geometry is correct without
+    copying old pixels forward.
   - if `ChangesWithTime()`/`NeedsUpdate()` remains true, wakes itself every
     8 ms for time-dependent brush animation.
-- **Pen-up handover**: the main loop commits the canonical Ink stroke into its
-  own finished strokes, draws and swaps its normal main-window frame, then
-  calls `WetPadDetachAfterPresent()`. The pad thread keeps its frozen wet
-  pixels for about one refresh (`20 ms`), then sets auto-refresh off, hides
-  the layer with a `SurfaceControl` transaction and clears the hidden surface.
-  Overlap for roughly one refresh is intentional: hiding earlier risks a
-  one-frame blink if the main frame misses the vsync, while this only leaves a
-  brief doubled antialiased edge on the already-committed stroke.
+- **Pen-up handover (opaque cover)**: when the pad reads `UP`/`CANCEL` it
+  finishes the shape, freezes and clips the stroke's dirty-union box, and asks
+  Java (via JNI on the pad thread) to `PixelCopy` that rectangle of the **SDL
+  surface** (`SDLActivity.getNativeSurface()`, which excludes the pad overlay)
+  into an `ARGB_8888` bitmap. The Java callback copies the pixels into native
+  memory and wakes the pad thread. The pad uploads the rectangle as a texture
+  and draws it *under* the existing ink with destination-over blending
+  (`GL_ONE_MINUS_DST_ALPHA, GL_ONE` on colour and alpha; shader alpha `1.0`)
+  in one `glFlush()`. The pad region is now an opaque copy of what was already
+  on screen. The pad publishes `CoverOutcome::kReady` via a registered SDL user
+  event (`WetPadEventType`); the main loop then commits, draws and swaps the
+  canonical Ink stroke underneath, and calls `WetPadReleaseAfterCover()`. The
+  pad stays put for a `60 ms` opaque settle delay (invisible because its pixels
+  already match the pre-commit composite, but long enough for the SDL frame to
+  latch), then disables auto-refresh, hides the layer with a `SurfaceControl`
+  transaction and clears the hidden surface. Hiding can no longer blink or
+  double-composite: the background under the ink is already part of the pad's
+  pixels.
+- **Handover failure / timed fallback**: `PixelCopy` has a `120 ms` timeout and
+  captures are generation-tagged; stale callbacks are ignored. Empty/invalid
+  boxes, allocation/PixelCopy failures, GL cover errors or timeouts publish
+  `CoverOutcome::kFailed`. The main loop then commits and swaps normally and
+  calls `WetPadDetachAfterPresent()`; that legacy path freezes the pad for
+  `20 ms` and hides it, retaining the old brief doubled-AA edge rather than
+  ever dropping a stroke.
 - **Abort / fallback**: `WetPadAbort()` bumps an abort generation, clears
   queued attaches and tells the pad thread to hide and clear immediately.
   EGL/surface loss, sample-log overrun, `EnqueueInputs`/`UpdateShape`/`Draw`
@@ -135,6 +155,10 @@ renderer. It never touches SDL's GL context.
 - **Diagnostics**: `[wetpad] surface ready WxH single=1`, and for the first
   8 strokes (then every 50th):
   `[wetpad] end stroke=N samples=S presents=P draw=avg/maxms`.
+  Handover logs `[wetpad] handover gen=G box=x,y WxH`,
+  `[wetpad] cover gen=G ready capture=...ms draw=...ms`, and
+  `[wetpad] pad hidden`; cover failures log the failed stage (`Java capture
+  request`, `capture timeout/error`, or `GL cover draw`).
 
 ### 2.3 Main loop and canvas integration
 
@@ -147,16 +171,35 @@ renderer. It never touches SDL's GL context.
     `PenInputBatch` and routing each sample through `route_pen_sample`:
     hover -> synthetic mouse move; `DOWN` -> UI hit-test with synthetic mouse
     motion/down; if the UI does not consume it, `canvas.BeginPenStroke(...)`.
-  - Pad attach condition on a canvas `DOWN`: `options.wet_pad`,
-    `pen.state().tip != PenTip::kHighlighter` (only opaque pen/marker strokes;
-    the translucent highlighter stays on the existing path),
-    `!workbench.ChromeOverlapsStage()`, non-empty stage, and
-    `WetPadAttachStroke` accepted (pad ready with matching surface/window
-    size). On success `canvas.SetPadOwned(true)`, the active stroke's
+  - Pad attach condition on a canvas `DOWN`: `options.wet_pad`, `options.msaa
+    == 0`, a registered wet-pad user event, `pen.state().tip !=
+    PenTip::kHighlighter` (only opaque pen/marker strokes; the translucent
+    highlighter stays on the existing path), `!workbench.ChromeOverlapsStage()`,
+    non-empty stage, and `WetPadAttachStroke` accepted (pad ready with matching
+    surface/window size). `--msaa N` disables the pad because the pad always
+    uses shader AA; otherwise hiding the pad would swap one AA style for
+    another. On success `canvas.SetPadOwned(true)`, the active stroke's
     preview is drawn by the pad, and `SetUnbufferedStylus(true)` is enabled
-    for the stroke. On `UP`/`CANCEL` unbuffered dispatch is turned off;
-    the commit frame is marked dirty and after `SDL_GL_SwapWindow` returns the
-    loop calls `WetPadDetachAfterPresent()`.
+    for the stroke.
+  - On pad-owned `UP`/`CANCEL`, unbuffered dispatch is turned off and the final
+    sample is held in `pad_pending_up` (`PadHandover::kAwaitingCover`): the
+    canvas is not ended, committed or presented yet, so the pad's PixelCopy
+    still sees the underlay without the new stroke. While waiting, the loop
+    sleeps on the wet-pad SDL user event; unrelated `frame_dirty`/UI deadlines
+    stay pending. When `CoverOutcome::kReady` or `kFailed` arrives,
+    `apply_cover_outcome` releases the held up sample into
+    `canvas.EndPenStroke(...)`, marks the frame dirty (`kReadyForFrame`) and
+    the next normal frame commits/swaps the stroke. After the swap the loop
+    calls `WetPadReleaseAfterCover()` (covered) or
+    `WetPadDetachAfterPresent()` (timed fallback).
+  - Pen samples arriving for a new stroke while a handover is still in flight
+    are deferred in `pad_deferred_samples`. After the handover frame has swapped
+    and the pad has been released, they are replayed in order through
+    `route_pen_sample`; if a replayed stroke finishes during that replay, the
+    remaining samples stay deferred for its own handover. A new stroke can
+    therefore start on a pad layer that is still visible/covered; `Begin`
+    keeps those opaque pixels and the new stroke's cover fills underneath its
+    own ink.
   - While the pad owns the active stroke, `MOVE` samples only add input to the
     canonical `Canvas` (no frame dirty, no main-loop present per sample). If
     `WetPadFailed()` turns true, or before a frame `ChromeOverlapsStage()`,
@@ -165,6 +208,9 @@ renderer. It never touches SDL's GL context.
     window again.
   - Pad is aborted on `C` (clear), `SDL_EVENT_WILL_ENTER_BACKGROUND`, window
     pixel-size / display-scale / safe-area changes and focus loss/minimize/hide.
+    An abort with a held pen-up ends the stroke on the normal canvas first, so
+    the stroke is still committed; pending cover callbacks/timers are ignored
+    by generation.
   - `WetPadInit()` runs at startup; `WetPadShutdown()` runs after the main loop
     before GL teardown.
 - `src/canvas/canvas.{h,cpp}`:
@@ -183,20 +229,28 @@ renderer. It never touches SDL's GL context.
   keep the overlay from covering UI chrome.
 - `CMakeLists.txt` (Android block only): adds
   `src/platform/android_pen_input.cpp` and `src/platform/android_wet_pad.cpp`
-  to `notes_app`; links `EGL`, `GLESv3`, `android`, `dl` (SDL3/target already
-  links `GLESv3`; Synchronization/looper APIs are not used).
+  to `notes_app`; links `EGL`, `GLESv3`, `android`, `dl`, and `jnigraphics`
+  (for `AndroidBitmap_lockPixels` when copying the PixelCopy bitmap).
 
 ## 3. Threading and safety
 
 - **Java UI thread**: `onNativeStylusEvent` does all `MotionEvent`/JNI reads,
   appends to the input log, pushes the SDL user event and notifies the pad
   condition variable. No `MotionEvent` object is kept after the hook returns.
+  The runnable posted by `requestWetPadCover` runs there too: it allocates the
+  bitmap and starts PixelCopy; the callback invokes
+  `nativeWetPadCoverResult`/`Failed`, which copies pixels into a native vector
+  and wakes the pad thread (stale generations are dropped before copying).
 - **Native main loop thread**: drains main samples, routes input/UI, owns the
   canonical `Canvas` Ink stroke, attaches/detaches/aborts the pad, and makes
   `requestUnbufferedDispatch` JNI calls via `SDL_GetAndroidJNIEnv()`.
-- **Pad thread**: owns its EGL context, Ink renderer/stroke and all
-  `ANativeWindow`/`ASurfaceControl` dereferences; reads samples through
-  `ReadPenSamplesFrom` and never touches SDL GL state or the main canvas.
+- **Pad thread**: owns its EGL context, Ink renderer/stroke, cover shader and
+  all `ANativeWindow`/`ASurfaceControl` dereferences; reads samples through
+  `ReadPenSamplesFrom` and never touches SDL GL state or the main canvas. It
+  attaches to the cached `JavaVM` only to call `requestWetPadCover`, then waits
+  on the shared condition variable with a 120 ms deadline for the copied
+  pixels or an abort. The main loop receives cover outcomes through a separate
+  registered SDL user event (`WetPadEventType`).
 - `Shared` state between main loop and pad thread is guarded by one mutex +
   condition variable with a version counter (no missed wakeups); sample
   transfer between hook, main loop and pad uses a separate mutex-protected log
@@ -210,6 +264,11 @@ Device supports `EGL_KHR_mutable_render_buffer` and
 `EGL_ANDROID_front_buffer_auto_refresh`; the pad logs
 `[wetpad] surface ready 1600x2560 single=1` (also recreated as
 `2560x1600 single=1` after rotation and back after resume).
+
+The opaque-cover handover is newer than these measurements. Its capture/draw
+timings, visual parity on pen-up and rapid-stroke deferral still need
+on-device confirmation using the handover/cover log lines listed under
+Diagnostics.
 
 Exercised with `adb shell input stylus ...` (synthetic stylus source, real
 Java MotionEvent path and timestamps):
@@ -270,21 +329,25 @@ Interpretation:
   and occasional 30–65 ms spikes. If a real 240 Hz S Pen outruns that, the next
   step is incremental wet geometry (settled prefix + live tail, as the
   benchmark app does) or coalescing to display refresh boundaries.
-- **Handover edge.** Hiding 20 ms after the main swap avoids a blink at the
-  cost of roughly one refresh where both layers draw the same antialiased
-  stroke. An exact handover would capture the window under the stroke
-  (`PixelCopy`-style cover / layer transaction at the main frame commit) like
-  xnotes.
+- **Handover cost and fast consecutive strokes.** Pen-up now waits for the
+  stroke-box PixelCopy plus cover draw before committing/replaying. The frozen
+  pad hides this tail latency, but a new stroke that starts inside that window
+  has its samples deferred until the cover frame swaps, adding start latency
+  to very fast consecutive strokes. If that feels slow on hardware, the next
+  step is xnotes-style joining/pre-capture; the timed 20 ms fallback retains
+  the old brief doubled-AA edge only when capture fails.
+- **Cover parity.** The cover captures the SDL surface, not the Activity
+  window, because SDL renders into its own `SurfaceView`. It assumes the SDL
+  surface and pad surface have the same pixel dimensions/origin (checked at
+  `WetPadAttachStroke`), and that no UI/theme change alters the stage between
+  the last main frame and the capture; any mismatch or failure falls back to
+  the timed handover. With `--msaa N` the pad is disabled entirely (shader AA
+  vs hardware MSAA would otherwise still pop at hide).
 - **Device support.** Pad requires the two EGL extensions and API 34+ for
   `ASurfaceControl_fromJava`; otherwise the overlay is skipped or
   `EGL init failed` leaves the app on the existing main-canvas path. A user
   toggle equivalent to xnotes's preference is not added (no `--no-wet-pad`
   equivalent in UI; available as a launch flag).
-- **Fast consecutive strokes.** If a new stroke starts within the ~20 ms
-  handover window while the previous stroke's pad pixels are still visible, the
-  pad keeps those pixels and draws the new stroke over them until the new
-  stroke commits; the previous stroke may briefly show a doubled antialiased
-  edge against the freshly committed frame.
 - **No prediction.** Neither MotionPredictor nor the earlier native fallback
   extrapolator is used; `--predict` remains the old opt-in Ink prediction.
 - **Perf log.** `WetPadPresents()` is exposed but not yet merged into the main

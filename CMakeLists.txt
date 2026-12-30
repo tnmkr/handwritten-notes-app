@@ -165,7 +165,7 @@ if(ANDROID)
     src/platform/android_pen_input.cpp
     src/platform/android_wet_pad.cpp
   )
-  target_link_libraries(notes_app PUBLIC GLESv3 EGL android dl)
+  target_link_libraries(notes_app PUBLIC GLESv3 EGL android dl jnigraphics)
   add_library(main SHARED src/main.cpp)
   target_link_libraries(main PRIVATE notes_app ${NOTES_SDL_TARGET})
 else()

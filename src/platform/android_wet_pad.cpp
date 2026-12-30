@@ -3,10 +3,12 @@
 #ifdef __ANDROID__
 
 #include <GLES3/gl3.h>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_timer.h>
 #include <android/api-level.h>
+#include <android/bitmap.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <android/surface_control.h>
@@ -74,6 +76,20 @@ struct Shared {
   };
   std::deque<BeginCmd> begins;
   bool detach_requested = false;
+  bool release_covered_requested = false;
+
+  // PixelCopy callback (Java UI thread) -> pad thread.
+  struct CoverPixels {
+    std::uint64_t gen = 0;
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+    bool ok = false;
+    std::vector<std::uint32_t> pixels;
+  };
+  std::deque<CoverPixels> cover_results;
+  std::uint64_t cover_gen_inflight = 0;
 };
 
 Shared& S() {
@@ -88,6 +104,10 @@ std::atomic<int> g_surface_w{0};
 std::atomic<int> g_surface_h{0};
 std::atomic<std::uint64_t> g_presents{0};
 std::atomic<bool> g_shutdown{false};
+std::atomic<std::uint8_t> g_cover_outcome{0};
+std::atomic<std::uint32_t> g_wetpad_event{0};
+std::once_flag g_wetpad_event_once;
+std::atomic<JavaVM*> g_java_vm{nullptr};
 
 std::mutex g_thread_mutex;
 std::thread g_thread;
@@ -95,6 +115,21 @@ bool g_thread_started = false;
 
 struct PadWorker;
 void EnsureThread();
+
+void PushWetPadEvent() {
+  const std::uint32_t type = WetPadEventType();
+  if (type == 0) return;
+  SDL_Event event;
+  SDL_zero(event);
+  event.type = type;
+  SDL_PushEvent(&event);
+}
+
+void PublishCoverOutcome(CoverOutcome outcome) {
+  g_cover_outcome.store(static_cast<std::uint8_t>(outcome),
+                        std::memory_order_release);
+  PushWetPadEvent();
+}
 
 // --- Android SurfaceControl NDK API, loaded dynamically ---------------------
 // ASurfaceControl_fromJava is API 34+ and all ASurfaceControl* symbols are
@@ -147,7 +182,46 @@ SurfaceApi& Api() {
 // --- pad thread worker ------------------------------------------------------
 
 constexpr std::chrono::milliseconds kHideDelay{20};
+constexpr std::chrono::milliseconds kCoveredHideDelay{60};
+constexpr std::chrono::milliseconds kCaptureTimeout{120};
 constexpr std::chrono::milliseconds kAnimStep{8};
+
+constexpr char kCoverVertexShader[] = R"(#version 300 es
+out vec2 vUv;
+void main() {
+  float x = (gl_VertexID == 0 || gl_VertexID == 2) ? -1.0 : 1.0;
+  float y = (gl_VertexID == 0 || gl_VertexID == 1) ? -1.0 : 1.0;
+  vUv = vec2((x + 1.0) * 0.5, (1.0 - y) * 0.5);
+  gl_Position = vec4(x, y, 0.0, 1.0);
+}
+)";
+
+constexpr char kCoverFragmentShader[] = R"(#version 300 es
+precision mediump float;
+uniform sampler2D uTex;
+in vec2 vUv;
+out vec4 fragColor;
+void main() { fragColor = vec4(texture(uTex, vUv).rgb, 1.0); }
+)";
+
+GLuint CompileShader(GLenum type, const char* source, const char* name) {
+  GLuint shader = glCreateShader(type);
+  if (shader == 0) return 0;
+  glShaderSource(shader, 1, &source, nullptr);
+  glCompileShader(shader);
+  GLint ok = GL_FALSE;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  if (ok != GL_TRUE) {
+    char log[512] = {};
+    GLsizei length = 0;
+    glGetShaderInfoLog(shader, sizeof(log) - 1, &length, log);
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "[wetpad] %s shader compile failed: %s", name, log);
+    glDeleteShader(shader);
+    return 0;
+  }
+  return shader;
+}
 
 ink::Duration32 DurationFromNs(std::uint64_t ns) {
   return ink::Duration32::Seconds(
@@ -176,9 +250,16 @@ struct PadWorker {
   bool layer_visible = false;
   std::optional<ink::rendering::opengl::OpenGlRenderer> renderer;
 
+  // Cover resources: draw the captured SDL pixels behind the frozen ink.
+  GLuint cover_program = 0;
+  GLuint cover_texture = 0;
+  GLint cover_tex_uniform = -1;
+  bool cover_available = false;
+
   // Session state.
   bool active = false;
   bool finished = false;
+  bool has_cover = false;
   bool want_hide = false;
   bool hide_due = false;
   std::chrono::steady_clock::time_point hide_deadline;
@@ -197,6 +278,15 @@ struct PadWorker {
   int stroke_presents = 0;
   double stroke_draw_max_ms = 0.0;
   double stroke_draw_sum_ms = 0.0;
+
+  // Union of every scissored rect drawn for the current stroke, in window
+  // pixels, clipped to the pad surface. The cover captures exactly this box.
+  bool has_dirty = false;
+  int dirty_x0 = 0;
+  int dirty_y0 = 0;
+  int dirty_x1 = 0;
+  int dirty_y1 = 0;
+  std::uint64_t next_cover_gen = 0;
 
   std::vector<PenSample> sample_buf;
 
@@ -218,6 +308,7 @@ struct PadWorker {
 
   void OnSurface(ANativeWindow* new_window, ASurfaceControl* new_control, int w,
                  int h, std::uint64_t gen) {
+    const bool interrupted_stroke = active || finished;
     DestroyEgl();
     if (window != nullptr) {
       ANativeWindow_release(window);
@@ -233,12 +324,18 @@ struct PadWorker {
     layer_visible = false;
     active = false;
     finished = false;
+    has_cover = false;
+    has_dirty = false;
     want_hide = false;
     hide_due = false;
     g_failed.store(false);
     g_ready.store(false);
     g_surface_ready.store(false);
 
+    if (interrupted_stroke) {
+      g_failed.store(true);
+      PublishCoverOutcome(CoverOutcome::kFailed);
+    }
     if (control != nullptr) SetLayerVisible(false);
     if (window == nullptr) return;
     if (!InitEgl()) {
@@ -249,8 +346,53 @@ struct PadWorker {
     }
     g_surface_ready.store(true);
     g_ready.store(single);
+    g_failed.store(false);
     SDL_Log("[wetpad] surface ready %dx%d single=%d", width, height,
             single ? 1 : 0);
+  }
+
+  void InitCover() {
+    cover_available = false;
+    cover_program = 0;
+    cover_texture = 0;
+    cover_tex_uniform = -1;
+    GLuint vs =
+        CompileShader(GL_VERTEX_SHADER, kCoverVertexShader, "cover vertex");
+    GLuint fs = CompileShader(GL_FRAGMENT_SHADER, kCoverFragmentShader,
+                              "cover fragment");
+    if (vs == 0 || fs == 0) {
+      if (vs != 0) glDeleteShader(vs);
+      if (fs != 0) glDeleteShader(fs);
+      return;
+    }
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vs);
+    glAttachShader(program, fs);
+    glLinkProgram(program);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint linked = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (linked != GL_TRUE) {
+      char log[512] = {};
+      GLsizei length = 0;
+      glGetProgramInfoLog(program, sizeof(log) - 1, &length, log);
+      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                   "[wetpad] cover program link failed: %s", log);
+      glDeleteProgram(program);
+      return;
+    }
+    cover_program = program;
+    cover_tex_uniform = glGetUniformLocation(cover_program, "uTex");
+    glGenTextures(1, &cover_texture);
+    if (cover_texture == 0 || cover_tex_uniform < 0) {
+      if (cover_texture != 0) glDeleteTextures(1, &cover_texture);
+      glDeleteProgram(cover_program);
+      cover_program = 0;
+      cover_texture = 0;
+      return;
+    }
+    cover_available = true;
   }
 
   bool InitEgl() {
@@ -313,6 +455,7 @@ struct PadWorker {
       return false;
     }
     renderer = std::move(*created);
+    InitCover();
 
     // Switch to the front buffer. The mode change takes effect on the next
     // swap; read it back instead of assuming.
@@ -380,6 +523,16 @@ struct PadWorker {
 
   void DestroyEgl() {
     if (dpy != EGL_NO_DISPLAY) {
+      if (cover_texture != 0) {
+        glDeleteTextures(1, &cover_texture);
+        cover_texture = 0;
+      }
+      if (cover_program != 0) {
+        glDeleteProgram(cover_program);
+        cover_program = 0;
+      }
+      cover_tex_uniform = -1;
+      cover_available = false;
       if (renderer.has_value()) {
         renderer->Destroy();
         renderer.reset();
@@ -406,6 +559,8 @@ struct PadWorker {
     g_ready.store(false);
     active = false;
     finished = false;
+    has_cover = false;
+    has_dirty = false;
     want_hide = false;
     hide_due = false;
   }
@@ -442,6 +597,198 @@ struct PadWorker {
     glFlush();
   }
 
+  // Ask Java to PixelCopy the SDL surface rectangle into a bitmap. Returns
+  // false if the bridge itself could not be invoked.
+  bool RequestJavaCover(std::uint64_t gen, int x, int y, int w, int h) {
+    JavaVM* vm = g_java_vm.load(std::memory_order_acquire);
+    if (vm == nullptr) {
+      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                   "[wetpad] cover capture: no JavaVM");
+      return false;
+    }
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    jint status = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+      if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "[wetpad] cover capture: JNI attach failed");
+        return false;
+      }
+      attached = true;
+    } else if (status != JNI_OK) {
+      return false;
+    }
+
+    bool ok = false;
+    jclass cls = env->FindClass("com/example/handwrittennotes/NotesActivity");
+    if (cls != nullptr) {
+      jmethodID method =
+          env->GetStaticMethodID(cls, "requestWetPadCover", "(JIIII)V");
+      if (method != nullptr) {
+        env->CallStaticVoidMethod(cls, method, static_cast<jlong>(gen), x, y, w,
+                                  h);
+        if (!env->ExceptionCheck()) {
+          ok = true;
+        } else {
+          env->ExceptionClear();
+        }
+      }
+      env->DeleteLocalRef(cls);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (attached) vm->DetachCurrentThread();
+    return ok;
+  }
+
+  // Upload the captured rectangle and draw it behind the frozen ink with
+  // destination-over blending. Pixels the ink already claimed stay untouched;
+  // uncovered pixels are filled with the SDL surface snapshot.
+  bool DrawCoverUnder(const Shared::CoverPixels& capture) {
+    if (!cover_available || cover_program == 0 || cover_texture == 0) {
+      return false;
+    }
+    if (capture.w <= 0 || capture.h <= 0 ||
+        capture.pixels.size() !=
+            static_cast<std::size_t>(capture.w) * capture.h) {
+      return false;
+    }
+    glBindTexture(GL_TEXTURE_2D, cover_texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, capture.w, capture.h, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, capture.pixels.data());
+    if (glGetError() != GL_NO_ERROR) {
+      glBindTexture(GL_TEXTURE_2D, 0);
+      return false;
+    }
+
+    glViewport(capture.x, height - (capture.y + capture.h), capture.w,
+               capture.h);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_STENCIL_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_ONE_MINUS_DST_ALPHA, GL_ONE, GL_ONE_MINUS_DST_ALPHA,
+                        GL_ONE);
+    glUseProgram(cover_program);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, cover_texture);
+    glUniform1i(cover_tex_uniform, 0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisable(GL_BLEND);
+    glUseProgram(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glViewport(0, 0, width, height);
+    glFlush();
+    return glGetError() == GL_NO_ERROR;
+  }
+
+  // Wait for the Java PixelCopy callback. Aborts return with `aborted` set and
+  // no outcome; Run() handles the abort on its next iteration.
+  bool WaitForCover(std::uint64_t gen, Shared::CoverPixels* out,
+                    bool* aborted) {
+    *aborted = false;
+    const auto deadline = std::chrono::steady_clock::now() + kCaptureTimeout;
+    std::unique_lock<std::mutex> lock(S().mu);
+    for (;;) {
+      if (S().quit || S().abort_gen != abort_gen) {
+        *aborted = true;
+        S().cover_gen_inflight = 0;
+        return false;
+      }
+      while (!S().cover_results.empty()) {
+        Shared::CoverPixels result = std::move(S().cover_results.front());
+        S().cover_results.pop_front();
+        if (result.gen != gen) continue;
+        S().cover_gen_inflight = 0;
+        if (!result.ok) return false;
+        *out = std::move(result);
+        return true;
+      }
+      if (std::chrono::steady_clock::now() >= deadline) {
+        S().cover_gen_inflight = 0;
+        return false;
+      }
+      S().cv.wait_until(lock, deadline);
+    }
+  }
+
+  void FinishCoverHandover() {
+    if (!has_dirty) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                  "[wetpad] cover skipped: stroke drew no pixels");
+      PublishCoverOutcome(CoverOutcome::kFailed);
+      return;
+    }
+    int x0 = std::max(0, dirty_x0);
+    int y0 = std::max(0, dirty_y0);
+    int x1 = std::min(width, dirty_x1);
+    int y1 = std::min(height, dirty_y1);
+    if (x1 <= x0 || y1 <= y0) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                  "[wetpad] cover skipped: dirty rect is outside pad");
+      PublishCoverOutcome(CoverOutcome::kFailed);
+      return;
+    }
+    const std::uint64_t gen = ++next_cover_gen;
+    const int w = x1 - x0;
+    const int h = y1 - y0;
+    const auto t0 = std::chrono::steady_clock::now();
+    {
+      std::lock_guard<std::mutex> lock(S().mu);
+      S().cover_results.clear();
+      S().cover_gen_inflight = gen;
+    }
+    SDL_Log("[wetpad] handover gen=%llu box=%d,%d %dx%d",
+            static_cast<unsigned long long>(gen), x0, y0, w, h);
+    if (!RequestJavaCover(gen, x0, y0, w, h)) {
+      {
+        std::lock_guard<std::mutex> lock(S().mu);
+        S().cover_gen_inflight = 0;
+      }
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                  "[wetpad] cover gen=%llu failed: Java capture request",
+                  static_cast<unsigned long long>(gen));
+      PublishCoverOutcome(CoverOutcome::kFailed);
+      return;
+    }
+    Shared::CoverPixels capture;
+    bool aborted = false;
+    const bool got = WaitForCover(gen, &capture, &aborted);
+    if (aborted) return;
+    if (!got) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                  "[wetpad] cover gen=%llu failed: capture timeout/error",
+                  static_cast<unsigned long long>(gen));
+      PublishCoverOutcome(CoverOutcome::kFailed);
+      return;
+    }
+    const auto t_capture = std::chrono::steady_clock::now();
+    const bool drew = DrawCoverUnder(capture);
+    const auto t_draw = std::chrono::steady_clock::now();
+    if (!drew) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                  "[wetpad] cover gen=%llu failed: GL cover draw",
+                  static_cast<unsigned long long>(gen));
+      PublishCoverOutcome(CoverOutcome::kFailed);
+      return;
+    }
+    has_cover = true;
+    const double capture_ms =
+        std::chrono::duration<double, std::milli>(t_capture - t0).count();
+    const double draw_ms =
+        std::chrono::duration<double, std::milli>(t_draw - t_capture).count();
+    SDL_Log("[wetpad] cover gen=%llu ready capture=%.1fms draw=%.1fms",
+            static_cast<unsigned long long>(gen), capture_ms, draw_ms);
+    PublishCoverOutcome(CoverOutcome::kReady);
+  }
+
   void HideNow(bool clear_after) {
     if (dpy != EGL_NO_DISPLAY && surf != EGL_NO_SURFACE) {
       eglSurfaceAttrib(dpy, surf, EGL_FRONT_BUFFER_AUTO_REFRESH_ANDROID, 0);
@@ -471,6 +818,8 @@ struct PadWorker {
     }
     active = false;
     finished = false;
+    has_cover = false;
+    has_dirty = false;
     want_hide = false;
     hide_due = false;
     stroke.Clear();
@@ -479,6 +828,10 @@ struct PadWorker {
   void FailSession() {
     g_failed.store(true);
     AbortSession(/*clear_after=*/true);
+    // The main loop may already be holding a pen-up while waiting for this
+    // stroke's cover; always wake it with a failure outcome so it can commit
+    // through the fallback path instead of sleeping forever.
+    PublishCoverOutcome(CoverOutcome::kFailed);
   }
 
   void Begin(const Shared::BeginCmd& cmd) {
@@ -504,6 +857,8 @@ struct PadWorker {
     }
     active = true;
     finished = false;
+    has_cover = false;
+    has_dirty = false;
     want_hide = false;
     hide_due = false;
     cursor = cmd.start_seq;
@@ -539,10 +894,28 @@ struct PadWorker {
     }
   }
 
+  // The covered pad is an opaque copy of the screen, so it can wait generously
+  // for the committed SDL frame to latch before being hidden.
+  void ReleaseCovered() {
+    if (active) return;
+    if (!finished || !has_cover) {
+      Detach();
+      return;
+    }
+    want_hide = true;
+    if (!hide_due) {
+      hide_due = true;
+      hide_deadline = std::chrono::steady_clock::now() + kCoveredHideDelay;
+    }
+  }
+
   void ProcessSamples(const std::vector<PenSample>& samples) {
     ink::StrokeInputBatch batch;
     bool finish = false;
     for (const PenSample& s : samples) {
+      // Samples after this stroke's up/cancel belong to a later stroke (the
+      // main loop may have deferred them while the cover was being made).
+      if (finish) break;
       if (s.phase != PenPhase::kDown && s.phase != PenPhase::kMove &&
           s.phase != PenPhase::kUp && s.phase != PenPhase::kCancel) {
         continue;
@@ -626,8 +999,12 @@ struct PadWorker {
     if (finish) {
       active = false;
       finished = true;
-      if (want_hide) ScheduleHide();
       LogStroke("end");
+      if (want_hide) {
+        ScheduleHide();
+      } else {
+        FinishCoverHandover();
+      }
     } else if (stroke.ChangesWithTime()) {
       next_anim = std::chrono::steady_clock::now() + kAnimStep;
     }
@@ -680,6 +1057,19 @@ struct PadWorker {
     x1 = std::min(x1, width);
     y1 = std::min(y1, height);
     if (x1 <= x0 || y1 <= y0) return;
+
+    if (!has_dirty) {
+      has_dirty = true;
+      dirty_x0 = x0;
+      dirty_y0 = y0;
+      dirty_x1 = x1;
+      dirty_y1 = y1;
+    } else {
+      dirty_x0 = std::min(dirty_x0, x0);
+      dirty_y0 = std::min(dirty_y0, y0);
+      dirty_x1 = std::max(dirty_x1, x1);
+      dirty_y1 = std::max(dirty_y1, y1);
+    }
 
     glViewport(0, 0, width, height);
     glDisable(GL_BLEND);
@@ -744,6 +1134,7 @@ void PadWorker::Run() {
     bool do_abort = false;
     std::deque<Shared::BeginCmd> begins;
     bool do_detach = false;
+    bool do_release_covered = false;
     {
       std::unique_lock<std::mutex> lock(S().mu);
       version_at_top = S().version;
@@ -765,11 +1156,14 @@ void PadWorker::Run() {
           abort_gen = S().abort_gen;
           S().begins.clear();
           S().detach_requested = false;
+          S().release_covered_requested = false;
           do_abort = true;
         } else {
           if (!S().begins.empty()) begins.swap(S().begins);
           do_detach = S().detach_requested;
           S().detach_requested = false;
+          do_release_covered = S().release_covered_requested;
+          S().release_covered_requested = false;
         }
       }
     }
@@ -787,6 +1181,7 @@ void PadWorker::Run() {
     }
     for (const Shared::BeginCmd& cmd : begins) Begin(cmd);
     if (do_detach) Detach();
+    if (do_release_covered) ReleaseCovered();
 
     // Process queued samples while a stroke is active.
     if (active) {
@@ -809,7 +1204,10 @@ void PadWorker::Run() {
       finished = false;
       hide_due = false;
       want_hide = false;
+      has_cover = false;
+      has_dirty = false;
       active = false;
+      SDL_Log("[wetpad] pad hidden");
     }
 
     // Wait until the shared state changes or the next local deadline.
@@ -838,6 +1236,14 @@ void PadWorker::Run() {
 
 }  // namespace
 
+std::uint32_t WetPadEventType() {
+  std::call_once(g_wetpad_event_once, [] {
+    g_wetpad_event.store(static_cast<std::uint32_t>(SDL_RegisterEvents(1)),
+                         std::memory_order_release);
+  });
+  return g_wetpad_event.load(std::memory_order_acquire);
+}
+
 void WetPadInit() { EnsureThread(); }
 
 void WetPadShutdown() {
@@ -863,7 +1269,12 @@ void WetPadShutdown() {
     S().pending_window = nullptr;
     S().pending_control = nullptr;
     S().pending_surface_gen = 0;
+    S().cover_results.clear();
+    S().cover_gen_inflight = 0;
+    S().release_covered_requested = false;
+    S().detach_requested = false;
   }
+  g_cover_outcome.store(0, std::memory_order_release);
   if (pending_window != nullptr) ANativeWindow_release(pending_window);
   if (pending_control != nullptr && Api().control_release != nullptr) {
     Api().control_release(pending_control);
@@ -902,6 +1313,19 @@ bool WetPadAttachStroke(std::uint64_t start_seq, const ink::Brush& brush,
   return true;
 }
 
+CoverOutcome WetPadTakeCoverOutcome() {
+  return static_cast<CoverOutcome>(
+      g_cover_outcome.exchange(0, std::memory_order_acq_rel));
+}
+
+void WetPadReleaseAfterCover() {
+  std::lock_guard<std::mutex> lock(S().mu);
+  if (S().quit) return;
+  S().release_covered_requested = true;
+  ++S().version;
+  S().cv.notify_all();
+}
+
 void WetPadDetachAfterPresent() {
   std::lock_guard<std::mutex> lock(S().mu);
   if (S().quit) return;
@@ -916,8 +1340,12 @@ void WetPadAbort() {
   ++S().abort_gen;
   S().begins.clear();
   S().detach_requested = false;
+  S().release_covered_requested = false;
+  S().cover_results.clear();
+  S().cover_gen_inflight = 0;
   ++S().version;
   S().cv.notify_all();
+  g_cover_outcome.store(0, std::memory_order_release);
 }
 
 bool WetPadFailed() { return g_failed.load(); }
@@ -927,6 +1355,34 @@ std::uint64_t WetPadPresents() { return g_presents.load(); }
 void WetPadNotifySamples() {
   std::lock_guard<std::mutex> lock(S().mu);
   if (S().quit) return;
+  ++S().version;
+  S().cv.notify_all();
+}
+
+void OnNativeCoverPixels(std::uint64_t gen, int x, int y, int w, int h,
+                         std::vector<std::uint32_t>&& pixels) {
+  std::lock_guard<std::mutex> lock(S().mu);
+  if (S().quit || S().cover_gen_inflight != gen) return;
+  Shared::CoverPixels result;
+  result.gen = gen;
+  result.x = x;
+  result.y = y;
+  result.w = w;
+  result.h = h;
+  result.ok = true;
+  result.pixels = std::move(pixels);
+  S().cover_results.push_back(std::move(result));
+  ++S().version;
+  S().cv.notify_all();
+}
+
+void OnNativeCoverFailure(std::uint64_t gen) {
+  std::lock_guard<std::mutex> lock(S().mu);
+  if (S().quit || S().cover_gen_inflight != gen) return;
+  Shared::CoverPixels result;
+  result.gen = gen;
+  result.ok = false;
+  S().cover_results.push_back(std::move(result));
   ++S().version;
   S().cv.notify_all();
 }
@@ -942,6 +1398,10 @@ Java_com_example_handwrittennotes_NotesActivity_nativeWetPadSurface(
   using namespace platform::android;
   if (env == nullptr) return;
   if (g_shutdown.load()) return;
+  JavaVM* vm = nullptr;
+  if (env->GetJavaVM(&vm) == JNI_OK && vm != nullptr) {
+    g_java_vm.store(vm, std::memory_order_release);
+  }
 
   SurfaceApi& api = Api();
   ANativeWindow* window = nullptr;
@@ -987,6 +1447,50 @@ Java_com_example_handwrittennotes_NotesActivity_nativeWetPadSurface(
   if (old_control != nullptr && api.control_release != nullptr) {
     api.control_release(old_control);
   }
+}
+
+// NotesActivity.nativeWetPadCoverResult(long, Bitmap, int, int): copies the
+// captured pixels into native memory and wakes the pad thread. Runs on the
+// Java main thread; stale results are discarded by generation.
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_handwrittennotes_NotesActivity_nativeWetPadCoverResult(
+    JNIEnv* env, jclass, jlong gen, jobject bitmap, jint x, jint y) {
+  using namespace platform::android;
+  if (env == nullptr || bitmap == nullptr) return;
+  AndroidBitmapInfo info{};
+  if (AndroidBitmap_getInfo(env, bitmap, &info) != 0 ||
+      info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width == 0 ||
+      info.height == 0) {
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "[wetpad] cover bitmap has unsupported format=%d",
+                static_cast<int>(info.format));
+    OnNativeCoverFailure(static_cast<std::uint64_t>(gen));
+    return;
+  }
+  const int w = static_cast<int>(info.width);
+  const int h = static_cast<int>(info.height);
+  std::vector<std::uint32_t> pixels(static_cast<std::size_t>(w) * h);
+  void* addr = nullptr;
+  if (AndroidBitmap_lockPixels(env, bitmap, &addr) != 0 || addr == nullptr) {
+    OnNativeCoverFailure(static_cast<std::uint64_t>(gen));
+    return;
+  }
+  const auto* src = static_cast<const std::uint8_t*>(addr);
+  for (int row = 0; row < h; ++row) {
+    std::memcpy(pixels.data() + static_cast<std::size_t>(row) * w,
+                src + static_cast<std::size_t>(row) * info.stride,
+                static_cast<std::size_t>(w) * 4);
+  }
+  AndroidBitmap_unlockPixels(env, bitmap);
+  OnNativeCoverPixels(static_cast<std::uint64_t>(gen), static_cast<int>(x),
+                      static_cast<int>(y), w, h, std::move(pixels));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_handwrittennotes_NotesActivity_nativeWetPadCoverFailed(
+    JNIEnv*, jclass, jlong gen) {
+  using namespace platform::android;
+  OnNativeCoverFailure(static_cast<std::uint64_t>(gen));
 }
 
 #endif  // __ANDROID__

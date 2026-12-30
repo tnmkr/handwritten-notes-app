@@ -17,9 +17,14 @@ namespace platform::android {
 // (EGL_KHR_mutable_render_buffer + EGL_ANDROID_front_buffer_auto_refresh), and
 // draws the active Ink stroke straight into the buffer being scanned out with
 // glFlush() -- no eglSwapBuffers, no BufferQueue and no SurfaceFlinger latch.
-// The main loop still builds the canonical Ink stroke and commits it at pen-up;
-// the pad keeps the last wet pixels visible until the committed frame has been
-// swapped, then hides itself (see WetPadDetachAfterPresent()).
+// The main loop still builds the canonical Ink stroke and commits it at pen-up.
+//
+// Atomic pen-up handover: at pen-up the pad freezes the stroke, copies the SDL
+// surface under it through a PixelCopy bridge, and draws that capture *behind*
+// the existing ink in one front-buffer present. The pad region is then an
+// opaque copy of the screen, so the main loop can commit and swap the canonical
+// stroke underneath and hide the pad later without a gap or doubled edges. If
+// the capture fails, the main loop falls back to the timed freeze/hide path.
 
 // Starts the pad thread (idempotent). Returns false if disabled/unavailable.
 void WetPadInit();
@@ -39,9 +44,25 @@ bool WetPadReady();
 bool WetPadAttachStroke(std::uint64_t start_seq, const ink::Brush& brush,
                         const Recti& stage, int window_w, int window_h);
 
-// Called by the main loop right after it swapped the frame that commits the
-// stroke. The pad keeps showing the frozen stroke for about one refresh period
-// (so the committed frame is latched under it) and then hides and clears.
+// Result of the cover capture for a finished pad stroke. kReady means the
+// opaque cover is on the front buffer and the main loop may commit and swap the
+// canonical stroke; kFailed means the timed fallback must be used.
+enum class CoverOutcome : std::uint8_t { kNone, kReady, kFailed };
+
+// SDL user event pushed when the pad has a cover outcome for the main loop.
+std::uint32_t WetPadEventType();
+
+// Returns and clears the pending cover outcome. Ignore stale events when the
+// main loop is not waiting for a handover.
+CoverOutcome WetPadTakeCoverOutcome();
+
+// Called after swapping a frame committed beneath a covered pad. The pad is
+// opaque, so it can wait long enough for the frame to latch before hiding.
+void WetPadReleaseAfterCover();
+
+// Fallback handover, called after swapping the frame that commits the stroke
+// when no opaque cover was captured. The pad shows the frozen stroke for about
+// one refresh period and then hides and clears (brief doubled-AA fallback).
 void WetPadDetachAfterPresent();
 
 // Abandons the current pad stroke immediately (clear, background, resize...).
