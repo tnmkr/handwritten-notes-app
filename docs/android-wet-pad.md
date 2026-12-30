@@ -247,9 +247,11 @@ renderer. It never touches SDL's GL context.
 - **Pad thread**: owns its EGL context, Ink renderer/stroke, cover shader and
   all `ANativeWindow`/`ASurfaceControl` dereferences; reads samples through
   `ReadPenSamplesFrom` and never touches SDL GL state or the main canvas. It
-  attaches to the cached `JavaVM` only to call `requestWetPadCover`, then waits
-  on the shared condition variable with a 120 ms deadline for the copied
-  pixels or an abort. The main loop receives cover outcomes through a separate
+  attaches to the cached `JavaVM` only to call `requestWetPadCover` (using a
+  `jclass` global ref cached from the surface callback, because `FindClass`
+  from a freshly attached native thread cannot see app classes), then waits on
+  the shared condition variable with a 120 ms deadline for the copied pixels
+  or an abort. The main loop receives cover outcomes through a separate
   registered SDL user event (`WetPadEventType`).
 - `Shared` state between main loop and pad thread is guarded by one mutex +
   condition variable with a version counter (no missed wakeups); sample
@@ -265,10 +267,15 @@ Device supports `EGL_KHR_mutable_render_buffer` and
 `[wetpad] surface ready 1600x2560 single=1` (also recreated as
 `2560x1600 single=1` after rotation and back after resume).
 
-The opaque-cover handover is newer than these measurements. Its capture/draw
-timings, visual parity on pen-up and rapid-stroke deferral still need
-on-device confirmation using the handover/cover log lines listed under
-Diagnostics.
+The opaque-cover handover was exercised on the same tablet with synthetic
+stylus swipes (`adb shell input stylus swipe`): every stroke completed
+`handover -> cover ready -> pad hidden` with no fallback, including eight
+strokes where rapid follow-up strokes canceled earlier hide timers. Observed
+captures took ~3–34 ms for stroke boxes up to 940x442 px and the cover draw
+~0.5–1.4 ms; screenshots after single and rapid strokes show every stroke
+crisp and complete. A `--msaa 4` launch logs `Wet pad: off (hardware MSAA uses
+the main renderer)` and the swipe takes the main-canvas path with no wet-pad
+handover logs.
 
 Exercised with `adb shell input stylus ...` (synthetic stylus source, real
 Java MotionEvent path and timestamps):
@@ -330,12 +337,13 @@ Interpretation:
   step is incremental wet geometry (settled prefix + live tail, as the
   benchmark app does) or coalescing to display refresh boundaries.
 - **Handover cost and fast consecutive strokes.** Pen-up now waits for the
-  stroke-box PixelCopy plus cover draw before committing/replaying. The frozen
-  pad hides this tail latency, but a new stroke that starts inside that window
-  has its samples deferred until the cover frame swaps, adding start latency
-  to very fast consecutive strokes. If that feels slow on hardware, the next
-  step is xnotes-style joining/pre-capture; the timed 20 ms fallback retains
-  the old brief doubled-AA edge only when capture fails.
+  stroke-box PixelCopy plus cover draw before committing/replaying (~4–35 ms
+  observed for synthetic strokes on the test tablet). The frozen pad hides
+  this tail latency, but a new stroke that starts inside that window has its
+  samples deferred until the cover frame swaps, adding start latency to very
+  fast consecutive strokes. If that feels slow on hardware, the next step is
+  xnotes-style joining/pre-capture; the timed 20 ms fallback retains the old
+  brief doubled-AA edge only when capture fails.
 - **Cover parity.** The cover captures the SDL surface, not the Activity
   window, because SDL renders into its own `SurfaceView`. It assumes the SDL
   surface and pad surface have the same pixel dimensions/origin (checked at

@@ -108,6 +108,25 @@ std::atomic<std::uint8_t> g_cover_outcome{0};
 std::atomic<std::uint32_t> g_wetpad_event{0};
 std::once_flag g_wetpad_event_once;
 std::atomic<JavaVM*> g_java_vm{nullptr};
+std::mutex g_notes_class_mutex;
+jobject g_notes_activity_class = nullptr;
+
+// Cache the NotesActivity jclass from a JNI callback (which carries the app's
+// class loader). FindClass from an attached native thread cannot see app
+// classes on Android.
+void CacheNotesActivityClass(JNIEnv* env, jclass clazz) {
+  if (env == nullptr || clazz == nullptr) return;
+  std::lock_guard<std::mutex> lock(g_notes_class_mutex);
+  if (g_notes_activity_class == nullptr) {
+    g_notes_activity_class = env->NewGlobalRef(clazz);
+  }
+}
+
+jclass GetNotesActivityClass(JNIEnv* env) {
+  std::lock_guard<std::mutex> lock(g_notes_class_mutex);
+  if (g_notes_activity_class == nullptr) return nullptr;
+  return static_cast<jclass>(env->NewLocalRef(g_notes_activity_class));
+}
 
 std::mutex g_thread_mutex;
 std::thread g_thread;
@@ -621,17 +640,30 @@ struct PadWorker {
     }
 
     bool ok = false;
-    jclass cls = env->FindClass("com/example/handwrittennotes/NotesActivity");
-    if (cls != nullptr) {
+    jclass cls = GetNotesActivityClass(env);
+    if (cls == nullptr) {
+      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                   "[wetpad] cover capture: NotesActivity class unavailable");
+    } else {
       jmethodID method =
           env->GetStaticMethodID(cls, "requestWetPadCover", "(JIIII)V");
-      if (method != nullptr) {
+      if (method == nullptr) {
+        if (env->ExceptionCheck()) {
+          env->ExceptionDescribe();
+          env->ExceptionClear();
+        }
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "[wetpad] cover capture: requestWetPadCover not found");
+      } else {
         env->CallStaticVoidMethod(cls, method, static_cast<jlong>(gen), x, y, w,
                                   h);
         if (!env->ExceptionCheck()) {
           ok = true;
         } else {
+          env->ExceptionDescribe();
           env->ExceptionClear();
+          SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                       "[wetpad] cover capture: requestWetPadCover threw");
         }
       }
       env->DeleteLocalRef(cls);
@@ -1393,10 +1425,11 @@ void OnNativeCoverFailure(std::uint64_t gen) {
 // whole Java side of the pad is this one callback from the overlay SurfaceView.
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_handwrittennotes_NotesActivity_nativeWetPadSurface(
-    JNIEnv* env, jclass, jobject surface, jobject control, jint width,
+    JNIEnv* env, jclass clazz, jobject surface, jobject control, jint width,
     jint height) {
   using namespace platform::android;
   if (env == nullptr) return;
+  CacheNotesActivityClass(env, clazz);
   if (g_shutdown.load()) return;
   JavaVM* vm = nullptr;
   if (env->GetJavaVM(&vm) == JNI_OK && vm != nullptr) {
@@ -1454,9 +1487,10 @@ Java_com_example_handwrittennotes_NotesActivity_nativeWetPadSurface(
 // Java main thread; stale results are discarded by generation.
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_handwrittennotes_NotesActivity_nativeWetPadCoverResult(
-    JNIEnv* env, jclass, jlong gen, jobject bitmap, jint x, jint y) {
+    JNIEnv* env, jclass clazz, jlong gen, jobject bitmap, jint x, jint y) {
   using namespace platform::android;
   if (env == nullptr || bitmap == nullptr) return;
+  CacheNotesActivityClass(env, clazz);
   AndroidBitmapInfo info{};
   if (AndroidBitmap_getInfo(env, bitmap, &info) != 0 ||
       info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width == 0 ||
@@ -1488,8 +1522,9 @@ Java_com_example_handwrittennotes_NotesActivity_nativeWetPadCoverResult(
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_handwrittennotes_NotesActivity_nativeWetPadCoverFailed(
-    JNIEnv*, jclass, jlong gen) {
+    JNIEnv* env, jclass clazz, jlong gen) {
   using namespace platform::android;
+  CacheNotesActivityClass(env, clazz);
   OnNativeCoverFailure(static_cast<std::uint64_t>(gen));
 }
 
