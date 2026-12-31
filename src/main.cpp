@@ -427,9 +427,8 @@ int main(int argc, char* argv[]) {
     return 1;
   }
 
-  const std::optional<int> samples = renderer->GetSampleCount();
-  if (samples.has_value()) {
-    SDL_Log("Ink renderer created (MSAA samples: %d)", *samples);
+  if (options.msaa > 0) {
+    SDL_Log("Ink renderer created (MSAA samples: %d)", options.msaa);
   } else {
     SDL_Log("Ink renderer created (shader-based anti-aliasing)");
   }
