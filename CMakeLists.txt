@@ -34,7 +34,8 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(SDL3)
 
 # Ink: the local CMake fork, in a sibling folder by default.
-set(INK_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ink"
+# set(INK_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ink"
+set(INK_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ink-cmake"
     CACHE PATH "Path to the local Ink fork")
 if(NOT EXISTS "${INK_SOURCE_DIR}/CMakeLists.txt")
   message(FATAL_ERROR
