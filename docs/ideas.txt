@@ -1,0 +1,48 @@
+gradle
+cmake
+cpp
+sdl3
+opengl
+rmlui
+luau integration
+pdfium
+android kotlin/java shell
+sync/net
+teal
+
+--
+pen, shape, eraser, cloze tape
+neon, rainbow, etc stroke effect
+laser, selection
+insert pdf, edit/write on pdf
+record/insert audio, take photo, stickers
+toc, bookmarks, search
+infinity canvas and constraint scrolling
+color correction, zoom, read only mode
+margins, style templates, etc
+interleaved handwritten, markdown text including tables, images
+lock/unlock, cut, copy, paste
+section extender
+ruler tool
+chosing between app storage and on-device storage for vault and encrypted, private app storage
+timer, pomodoro, stop watch, time and battery
+keep scrolling after a flick
+local sync, gdrive and cloud sync
+backups
+code highlighting
+hold to make shape
+Finger/Palm rejection
+Pen button input integration
+annotate videos/audio
+
+--
+live excerpts/organization/recall (marginnote)
+document and element tags
+document and element linking
+daily note taking and automatic linking later
+magical built-in spaced repetition
+mcp for ai
+
+--
+train local ai on your handwriting
+handwriting beautifier
